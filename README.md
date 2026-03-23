@@ -8,6 +8,8 @@
 [![Hugging Face Space](https://img.shields.io/badge/🤗%20HF%20Space-rl--atlas--demo-FFD21E?style=for-the-badge&logo=huggingface&logoColor=black)](https://huggingface.co/spaces/pyshka501/rl-atlas-demo)
 [![Telegram](https://img.shields.io/badge/Telegram-mountainai__info-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white)](https://t.me/mountainai_info)
 
+![interface](uploads/1.png)
+
 ---
 
 ## What is RL Atlas?
@@ -21,7 +23,10 @@ RL Atlas is a tabular-first RL research playground with:
 
 The goal is to make tabular RL algorithms transparent and educational — every algorithm can be watched step-by-step, with math formulas, pseudocode, and visual value maps updating in real time.
 
+![interface](uploads/2.png)
+
 ---
+
 
 ## Algorithms
 
