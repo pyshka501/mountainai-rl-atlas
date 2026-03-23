@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .adapters import (
+    MonteCarloAdapter,
     PolicyIterationAdapter,
     QLearningAdapter,
     SarsaAdapter,
@@ -14,6 +15,7 @@ ALGO_REGISTRY = {
     "td0-v1": TD0Adapter,
     "sarsa-v1": SarsaAdapter,
     "q-learning-v1": QLearningAdapter,
+    "monte-carlo-v1": MonteCarloAdapter,
 }
 
 

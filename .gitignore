@@ -14,3 +14,7 @@ data/
 apps/demo-space/.gradio/
 *.egg-info/
 /package-lock.json
+
+
+context.md
+plan.md

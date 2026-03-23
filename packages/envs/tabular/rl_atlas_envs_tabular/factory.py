@@ -1,11 +1,21 @@
 from __future__ import annotations
 
-from .environments import CliffWalkingEnv, FrozenLakeEnv, GridWorldEnv
+from .environments import (
+    CliffWalkingEnv,
+    FourRoomsEnv,
+    FrozenLakeEnv,
+    GridWorldEnv,
+    MazeEnv,
+    WindyGridWorldEnv,
+)
 
 ENV_REGISTRY = {
     "gridworld-v1": GridWorldEnv,
     "cliffwalking-v1": CliffWalkingEnv,
     "frozenlake-v1": FrozenLakeEnv,
+    "maze-v1": MazeEnv,
+    "fourrooms-v1": FourRoomsEnv,
+    "windy-gridworld-v1": WindyGridWorldEnv,
 }
 
 

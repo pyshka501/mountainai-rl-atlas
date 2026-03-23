@@ -1,6 +1,7 @@
 'use client';
 
 import { CatalogEntry } from '../lib/types';
+import { ALGO_INFO, COMPAT_NOTES } from '../lib/algoInfo';
 
 type Props = {
   environments: CatalogEntry[];
@@ -23,7 +24,19 @@ type Props = {
   onRun: () => void;
 };
 
+const COMPAT_COLORS = {
+  ok: 'bg-green-50 border-green-200 text-green-800',
+  info: 'bg-blue-50 border-blue-200 text-blue-800',
+  warning: 'bg-amber-50 border-amber-300 text-amber-900',
+  error: 'bg-red-50 border-red-300 text-red-900',
+};
+
+const COMPAT_ICONS = { ok: '✓', info: 'ℹ', warning: '⚠', error: '✕' };
+
 export function RunConfigPanel(props: Props) {
+  const info = ALGO_INFO[props.algoId];
+  const compatNote = COMPAT_NOTES[props.algoId]?.[props.envId];
+
   return (
     <section className="rounded-3xl bg-atlas-panel p-5 shadow-card">
       <h2 className="text-xl font-semibold">Run Config</h2>
@@ -59,6 +72,47 @@ export function RunConfigPanel(props: Props) {
             ))}
           </select>
         </label>
+
+        {/* Algorithm info panel */}
+        {info && (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs">
+            {/* Formula */}
+            <div className="mb-2">
+              <span className="font-semibold text-slate-700">Update rule: </span>
+              <span
+                className="font-mono text-slate-600"
+                dangerouslySetInnerHTML={{ __html: info.formula }}
+              />
+            </div>
+
+            {/* Character */}
+            <p className="mb-2 text-slate-600">{info.character}</p>
+
+            {/* Pseudocode */}
+            <details>
+              <summary className="cursor-pointer font-semibold text-slate-700 hover:text-slate-900">
+                Pseudocode ▸
+              </summary>
+              <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-900 p-3 text-xs leading-5 text-green-300">
+                {info.pseudocode}
+              </pre>
+            </details>
+
+            <p className="mt-2 text-slate-500">
+              <span className="font-medium">Hyperparams:</span> {info.hyperparams}
+            </p>
+          </div>
+        )}
+
+        {/* Compatibility note */}
+        {compatNote && (
+          <div
+            className={`flex gap-2 rounded-xl border p-3 text-xs ${COMPAT_COLORS[compatNote.level]}`}
+          >
+            <span className="shrink-0 font-bold">{COMPAT_ICONS[compatNote.level]}</span>
+            <span>{compatNote.message}</span>
+          </div>
+        )}
 
         <label className="block text-sm font-medium">
           Seed

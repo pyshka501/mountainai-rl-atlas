@@ -326,3 +326,54 @@ class QLearningAdapter(QControlBase):
                 metrics={"q_max": max(max(row) for row in self.q)},
             ),
         ]
+
+
+class MonteCarloAdapter(QControlBase):
+    """Every-visit Monte Carlo Control with epsilon-greedy policy."""
+
+    name = "MonteCarlo"
+
+    def initialize(self, env, config: dict) -> None:
+        super().initialize(env, config)
+        self._n = [[0 for _ in range(self.action_count)] for _ in range(self.state_count)]
+
+    def train_step(self) -> list[TrainingEvent]:
+        # Generate one full episode using epsilon-greedy policy
+        state = self.env.reset()
+        episode: list[tuple[int, int, float]] = []
+
+        for _ in range(self.max_episode_steps):
+            action = epsilon_greedy(self.q[state], self.epsilon, self.rng)
+            next_state, reward, terminated, _, _ = self.env.step(action)
+            episode.append((state, action, reward))
+            state = next_state
+            if terminated:
+                break
+
+        # Backward pass: accumulate discounted return and update Q (incremental mean)
+        G = 0.0
+        for st, ac, rew in reversed(episode):
+            G = rew + self.gamma * G
+            self._n[st][ac] += 1
+            self.q[st][ac] += (G - self.q[st][ac]) / self._n[st][ac]
+
+        total_reward = sum(r for _, _, r in episode)
+        self.step_idx += 1
+        self.episode_idx += 1
+
+        return [
+            TrainingEvent(
+                run_id=self.run_id,
+                type=TrainingEventType.EPISODE_FINISHED,
+                step=self.step_idx,
+                episode=self.episode_idx,
+                metrics={"episode_reward": total_reward, "episode_length": len(episode)},
+            ),
+            TrainingEvent(
+                run_id=self.run_id,
+                type=TrainingEventType.POLICY_UPDATED,
+                step=self.step_idx,
+                episode=self.episode_idx,
+                metrics={"q_max": max(max(row) for row in self.q)},
+            ),
+        ]

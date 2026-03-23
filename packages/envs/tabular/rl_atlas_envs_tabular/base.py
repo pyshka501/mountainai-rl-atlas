@@ -11,6 +11,7 @@ class GridSpec:
     goal_states: set[int]
     hole_states: set[int] = field(default_factory=set)
     cliff_states: set[int] = field(default_factory=set)
+    wall_states: set[int] = field(default_factory=set)
     step_reward: float = -1.0
     goal_reward: float = 10.0
     hole_reward: float = 0.0
@@ -89,7 +90,10 @@ class TabularGridEnv:
         elif action == 3:
             col = max(0, col - 1)
 
-        return row * self.spec.width + col
+        next_state = row * self.spec.width + col
+        if next_state in self.spec.wall_states:
+            return state  # blocked — stay in place
+        return next_state
 
     def is_terminal(self, state: int) -> bool:
         return state in self.spec.goal_states or state in self.spec.hole_states
@@ -103,6 +107,7 @@ class TabularGridEnv:
             "goal_states": sorted(self.spec.goal_states),
             "hole_states": sorted(self.spec.hole_states),
             "cliff_states": sorted(self.spec.cliff_states),
+            "wall_states": sorted(self.spec.wall_states),
             "trajectory": self._current_trajectory,
         }
 

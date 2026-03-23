@@ -41,6 +41,7 @@ export type Snapshot = {
     goal_states: number[];
     hole_states: number[];
     cliff_states: number[];
+    wall_states: number[];
     trajectory: number[];
   };
   overlay: {
