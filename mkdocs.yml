@@ -1,7 +1,7 @@
 site_name: RL Atlas Docs
 site_description: RL Atlas tabular-first reinforcement learning playground
-repo_url: https://github.com/your-org/rl-atlas
-site_url: https://example.com/docs
+repo_url: https://github.com/pyshka501/mountainai-rl-atlas
+repo_name: pyshka501/mountainai-rl-atlas
 
 theme:
   name: material
@@ -16,4 +16,5 @@ nav:
   - Architecture: architecture.md
   - API: api.md
   - Deployment: deployment.md
+  - Demo Space: demo.md
   - Development: development.md

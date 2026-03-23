@@ -1,12 +1,29 @@
 # API
 
+Base URL (local): `http://localhost:8000`
+
 ## `GET /health`
 
 Returns service health status.
 
+### Example Response
+
+```json
+{"status":"ok"}
+```
+
 ## `GET /catalog`
 
 Returns available environments and algorithms.
+
+### Example Response Shape
+
+```json
+{
+  "environments": [{"id": "gridworld-v1", "name": "GridWorld"}],
+  "algorithms": [{"id": "q-learning-v1", "name": "Q-Learning"}]
+}
+```
 
 ## `POST /runs`
 
@@ -36,14 +53,61 @@ Creates a queued run.
 }
 ```
 
+### Success Response
+
+```json
+{
+  "run_id": "<uuid>",
+  "status": "queued",
+  "config": {"...": "..."}
+}
+```
+
+### Validation Errors
+
+- `400` if `env_id` is unknown.
+- `400` if `algo_id` is unknown.
+
 ## `GET /runs/{run_id}`
 
-Returns run metadata, status, config, artifacts, and summary metrics.
+Returns run metadata and status.
 
-## `GET /runs/{run_id}/events`
+### Response Includes
 
-Server-Sent Events stream of serialized training events.
+- Run metadata (`id`, `status`, `step`, `episode`, timestamps).
+- `config_json` + parsed `config`.
+- `metrics_summary` (when available).
+- Artifact registry entries from DB.
 
 ## `GET /runs/{run_id}/artifacts`
 
-Returns event/snapshot/trajectory references for the run.
+Returns resolved artifact paths for run files.
+
+### Response Includes
+
+- `events_path`
+- `trajectories_path`
+- `snapshot_paths`
+- DB artifact records (`kind`, `path`, `created_at`)
+
+## `GET /runs/{run_id}/events`
+
+Server-Sent Events stream (`text/event-stream`) of serialized training events.
+
+### Notes
+
+- Stream tails `events.jsonl` incrementally.
+- Stream ends after final events when run status becomes `completed` or `failed`.
+- Typical event types: `training_started`, `episode_finished`, `evaluation_finished`, `training_completed`, `error`.
+
+### Example
+
+```bash
+curl -N http://localhost:8000/runs/<run_id>/events
+```
+
+## OpenAPI UI
+
+When running locally, interactive docs are available at:
+
+- `http://localhost:8000/docs`
