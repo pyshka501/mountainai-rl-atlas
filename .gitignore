@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+.env
+.DS_Store
+node_modules/
+.next/
+coverage/
+htmlcov/
+site/
+data/
+apps/demo-space/.gradio/
+*.egg-info/
+/package-lock.json

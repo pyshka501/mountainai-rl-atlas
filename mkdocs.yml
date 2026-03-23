@@ -1,0 +1,19 @@
+site_name: RL Atlas Docs
+site_description: RL Atlas tabular-first reinforcement learning playground
+repo_url: https://github.com/your-org/rl-atlas
+site_url: https://example.com/docs
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: teal
+      accent: deep orange
+
+nav:
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Architecture: architecture.md
+  - API: api.md
+  - Deployment: deployment.md
+  - Development: development.md
