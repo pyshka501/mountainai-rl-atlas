@@ -1608,6 +1608,172 @@ def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_ste
         return err_html, err_html, err_html, json.dumps({"status": "error", "error": str(exc)}, indent=2)
 
 
+# ── CartPole Playground helpers ───────────────────────────────────────────────
+
+_CP_ALGO_CHOICES = ["sarsa-v1", "q-learning-v1", "monte-carlo-v1", "dqn-v1"]
+
+
+def _cartpole_run_episode(env, policy: list[int], theta_0: float, x_0: float = 0.0,
+                          max_steps: int = 400) -> list[dict]:
+    """Run a single greedy episode from the given initial conditions and collect frames."""
+    env._x = x_0
+    env._x_dot = 0.0
+    env._theta = theta_0
+    env._theta_dot = 0.0
+    env._step_count = 0
+    state = env._encode(env._x, env._x_dot, env._theta, env._theta_dot)
+    frames = [{"step": 0, "cart_position": x_0, "cart_velocity": 0.0,
+               "pole_angle": theta_0, "pole_angular_velocity": 0.0,
+               "action": -1, "done": False}]
+    for _ in range(max_steps):
+        action = policy[state] if state < len(policy) else 0
+        state, _r, done, _, _ = env.step(action)
+        frames.append({
+            "step": env._step_count,
+            "cart_position": round(env._x, 4),
+            "cart_velocity": round(env._x_dot, 4),
+            "pole_angle": round(env._theta, 4),
+            "pole_angular_velocity": round(env._theta_dot, 4),
+            "action": action, "done": done,
+        })
+        if done:
+            break
+    return frames
+
+
+def _build_cartpole_episode_html(frames: list[dict], x_thresh: float = 2.4,
+                                  theta_thresh: float = 0.2095) -> str:
+    W, H = 580, 230
+    GROUND_Y = 175
+    CART_W, CART_H, POLE_LEN, WHEEL_R = 60, 24, 105, 8
+    survived = len(frames) - 1
+
+    frames_json = json.dumps(frames)
+    t_mark = W // 2 - (W // 2 - CART_W // 2 - 20)
+
+    return f"""
+<div style="font-family:system-ui,sans-serif;max-width:620px;">
+  <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;">
+    <b style="font-size:14px;">Survived: {survived} steps</b>
+    <span id="cp3-step" style="font-size:12px;color:#64748b;"></span>
+  </div>
+  <svg id="cp3-svg" viewBox="0 0 {W} {H}"
+    style="width:100%;border:1px solid #e2e8f0;border-radius:10px;background:#f8fafc;display:block;">
+    <line x1="20" y1="{GROUND_Y + WHEEL_R + 4}" x2="{W - 20}" y2="{GROUND_Y + WHEEL_R + 4}"
+      stroke="#94a3b8" stroke-width="2"/>
+    <line x1="{W // 2 - t_mark}" y1="{GROUND_Y - 32}" x2="{W // 2 - t_mark}" y2="{GROUND_Y + WHEEL_R + 6}"
+      stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <line x1="{W // 2 + t_mark}" y1="{GROUND_Y - 32}" x2="{W // 2 + t_mark}" y2="{GROUND_Y + WHEEL_R + 6}"
+      stroke="#f87171" stroke-width="1.5" stroke-dasharray="4,3"/>
+    <rect id="cp3-cart" rx="5" height="{CART_H}" fill="#3b82f6" opacity="0.88"/>
+    <circle id="cp3-wl" r="{WHEEL_R}" fill="#1e40af"/>
+    <circle id="cp3-wr" r="{WHEEL_R}" fill="#1e40af"/>
+    <line id="cp3-pole" stroke-width="7" stroke-linecap="round"/>
+    <circle id="cp3-tip" r="6"/>
+    <text id="cp3-angle" font-size="11" fill="#475569"/>
+    <text id="cp3-action" font-size="22" fill="#1e40af"/>
+  </svg>
+  <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+    <button onclick="cp3Play()"
+      style="padding:6px 14px;border-radius:8px;border:none;background:#6366f1;color:#fff;cursor:pointer;font-size:13px;">
+      ▶ Play</button>
+    <button onclick="cp3Pause()"
+      style="padding:6px 14px;border-radius:8px;border:none;background:#e2e8f0;cursor:pointer;font-size:13px;">
+      ⏸ Pause</button>
+    <button onclick="cp3Reset()"
+      style="padding:6px 14px;border-radius:8px;border:none;background:#e2e8f0;cursor:pointer;font-size:13px;">
+      ↩ Reset</button>
+    <input id="cp3-range" type="range" min="0" max="{len(frames) - 1}" value="0"
+      style="flex:1;" oninput="cp3Seek(this.value)">
+  </div>
+  <div style="margin-top:8px;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
+    {"".join(
+        f"<div style='border:1px solid #e2e8f0;border-radius:7px;padding:6px;text-align:center;background:#fff;'>"
+        f"<div style='font-size:10px;color:#94a3b8;'>{lbl}</div>"
+        f"<div id='cp3-{key}' style='font-size:12px;font-weight:600;'>-</div></div>"
+        for lbl, key in [("Cart pos","cpos"),("Cart vel","cvel"),("Pole angle","pang"),("Angular vel","avel")]
+    )}
+  </div>
+</div>
+<script>
+(function(){{
+  const F={frames_json};
+  const W={W},GY={GROUND_Y},CW={CART_W},CH={CART_H},PL={POLE_LEN},WR={WHEEL_R};
+  const XT={x_thresh},TT={theta_thresh};
+  let idx=0,timer=null;
+  function cx(x){{return W/2+(x/XT)*(W/2-CW/2-20);}}
+  function pcol(t){{const p=Math.abs(t)/TT;return p>.8?'#ef4444':p>.5?'#f97316':'#22c55e';}}
+  function rnd(f,n){{return f.toFixed(n);}}
+  function render(i){{
+    const f=F[i];
+    const x=cx(f.cart_position),pY=GY-CH;
+    const ptX=x+PL*Math.sin(f.pole_angle),ptY=pY-PL*Math.cos(f.pole_angle);
+    const col=pcol(f.pole_angle);
+    const fill=f.done?'#ef4444':'#3b82f6';
+    document.getElementById('cp3-cart').setAttribute('x',x-CW/2);
+    document.getElementById('cp3-cart').setAttribute('y',GY-CH);
+    document.getElementById('cp3-cart').setAttribute('width',CW);
+    document.getElementById('cp3-cart').setAttribute('fill',fill);
+    document.getElementById('cp3-wl').setAttribute('cx',x-CW/2+WR+4);
+    document.getElementById('cp3-wl').setAttribute('cy',GY+WR-4);
+    document.getElementById('cp3-wr').setAttribute('cx',x+CW/2-WR-4);
+    document.getElementById('cp3-wr').setAttribute('cy',GY+WR-4);
+    document.getElementById('cp3-pole').setAttribute('x1',x);
+    document.getElementById('cp3-pole').setAttribute('y1',pY);
+    document.getElementById('cp3-pole').setAttribute('x2',ptX);
+    document.getElementById('cp3-pole').setAttribute('y2',ptY);
+    document.getElementById('cp3-pole').setAttribute('stroke',col);
+    document.getElementById('cp3-tip').setAttribute('cx',ptX);
+    document.getElementById('cp3-tip').setAttribute('cy',ptY);
+    document.getElementById('cp3-tip').setAttribute('fill',col);
+    const td=(f.pole_angle*180/Math.PI).toFixed(1);
+    const thr=(TT*180/Math.PI).toFixed(1);
+    document.getElementById('cp3-angle').setAttribute('x',x+8);
+    document.getElementById('cp3-angle').setAttribute('y',GY-CH-12);
+    document.getElementById('cp3-angle').textContent='θ='+td+'° / ±'+thr+'°';
+    if(f.action>=0){{
+      const ax=f.action===1?x+CW/2+6:x-CW/2-24;
+      document.getElementById('cp3-action').setAttribute('x',ax);
+      document.getElementById('cp3-action').setAttribute('y',GY-CH/2+7);
+      document.getElementById('cp3-action').textContent=f.action===1?'→':'←';
+    }}else{{document.getElementById('cp3-action').textContent='';}}
+    document.getElementById('cp3-range').value=i;
+    document.getElementById('cp3-step').textContent='Step '+f.step+' / '+(F.length-1);
+    document.getElementById('cp3-cpos').textContent=rnd(f.cart_position,3);
+    document.getElementById('cp3-cvel').textContent=rnd(f.cart_velocity,3);
+    document.getElementById('cp3-pang').textContent=(f.pole_angle*180/Math.PI).toFixed(2)+'°';
+    document.getElementById('cp3-avel').textContent=rnd(f.pole_angular_velocity,3);
+    if(f.done&&timer){{clearInterval(timer);timer=null;}}
+  }}
+  window.cp3Play=function(){{
+    if(timer)clearInterval(timer);
+    if(idx>=F.length-1)idx=0;
+    timer=setInterval(function(){{idx++;render(idx);if(idx>=F.length-1){{clearInterval(timer);timer=null;}}}},50);
+  }};
+  window.cp3Pause=function(){{if(timer){{clearInterval(timer);timer=null;}}}};
+  window.cp3Reset=function(){{cp3Pause();idx=0;render(0);}};
+  window.cp3Seek=function(v){{cp3Pause();idx=parseInt(v);render(idx);}};
+  render(0);
+}})();
+</script>"""
+
+
+def run_cartpole_playground(algo_id: str, train_steps: int, initial_theta_deg: float, seed: int):
+    """Train algo on CartPole then run one greedy episode from the given initial angle."""
+    try:
+        env = make_env("cartpole-v1")
+        algo = make_algo(algo_id, env, int(seed))
+        for _ in range(int(train_steps)):
+            algo.train_step()
+        policy = algo.policy()
+        theta = initial_theta_deg * math.pi / 180.0
+        frames = _cartpole_run_episode(env, policy, theta)
+        return _build_cartpole_episode_html(frames, env._X_THRESHOLD, env._THETA_THRESHOLD)
+    except Exception as exc:  # noqa: BLE001
+        return (f"<div style='padding:10px;border:1px solid #fca5a5;background:#fef2f2;"
+                f"border-radius:8px;'><b>Error:</b> {exc}</div>")
+
+
 # ── Gradio UI ─────────────────────────────────────────────────────────────────
 
 with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as demo:
@@ -1629,7 +1795,7 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                     algo_info_html = gr.HTML(value=build_algo_info_html("q-learning-v1", "gridworld-v1"))
                 with gr.Column(scale=1):
                     seed_num = gr.Number(label="Seed", value=42, precision=0)
-                    max_steps_sl = gr.Slider(label="Training Steps", minimum=10, maximum=300, value=60, step=5)
+                    max_steps_sl = gr.Slider(label="Training Steps", minimum=10, maximum=2000, value=60, step=10)
                     run_btn = gr.Button("Run Training", variant="primary")
 
             # Replay controls
@@ -1717,7 +1883,7 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
             with gr.Row():
                 cmp_env_dd = gr.Dropdown(label="Environment", choices=ENV_CHOICES, value="cliffwalking-v1")
                 cmp_seed = gr.Number(label="Seed", value=42, precision=0)
-                cmp_steps = gr.Slider(label="Training Steps", minimum=10, maximum=300, value=80, step=5)
+                cmp_steps = gr.Slider(label="Training Steps", minimum=10, maximum=2000, value=80, step=10)
 
             with gr.Row():
                 cmp_algo1 = gr.Dropdown(label="Algorithm A", choices=ALGO_CHOICES, value="sarsa-v1")
@@ -1757,6 +1923,40 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                 fn=run_comparison,
                 inputs=[cmp_env_dd, cmp_algo1, cmp_algo2, cmp_seed, cmp_steps],
                 outputs=[cmp_grid1, cmp_grid2, cmp_curves, cmp_summary],
+            )
+
+        # ── Tab 3: CartPole Playground ─────────────────────────────────────────
+        with gr.Tab("CartPole Playground"):
+            gr.Markdown(
+                "Train an algorithm on CartPole, then set the initial pole angle and watch "
+                "the policy control the cart in real time."
+            )
+
+            with gr.Row():
+                with gr.Column(scale=1):
+                    cp_algo_dd = gr.Dropdown(
+                        label="Algorithm",
+                        choices=_CP_ALGO_CHOICES,
+                        value="q-learning-v1",
+                    )
+                    cp_seed = gr.Number(label="Seed", value=42, precision=0)
+                    cp_train_steps = gr.Slider(
+                        label="Training Steps",
+                        minimum=50, maximum=2000, value=500, step=50,
+                    )
+                with gr.Column(scale=1):
+                    cp_theta_sl = gr.Slider(
+                        label="Initial pole angle (degrees)",
+                        minimum=-10.0, maximum=10.0, value=5.0, step=0.5,
+                    )
+                    cp_run_btn = gr.Button("Train & Run Episode", variant="primary")
+
+            cp_episode_out = gr.HTML()
+
+            cp_run_btn.click(
+                fn=run_cartpole_playground,
+                inputs=[cp_algo_dd, cp_train_steps, cp_theta_sl, cp_seed],
+                outputs=[cp_episode_out],
             )
 
 

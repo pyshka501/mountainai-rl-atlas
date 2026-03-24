@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 
 import { CatalogResponse, Snapshot, TrainingEvent } from '../lib/types';
 import { BlackjackStrategyViz } from './BlackjackStrategyViz';
+import { CartPolePlayground } from './CartPolePlayground';
 import { CartPoleViz } from './CartPoleViz';
 import { GridHeatmap } from './GridHeatmap';
 import { LearningCurves } from './LearningCurves';
@@ -324,6 +325,11 @@ export function RunDashboard({ catalog }: Props) {
           {envType(snapshot) === 'grid' || envType(snapshot) === 'cartpole' || !snapshot ? (
             <TrajectoryReplay snapshot={snapshot} />
           ) : null}
+
+          {/* CartPole interactive playground — shown after training completes */}
+          {envType(snapshot) === 'cartpole' && status === 'completed' && runId && (
+            <CartPolePlayground runId={runId} />
+          )}
         </div>
       </div>
     </main>

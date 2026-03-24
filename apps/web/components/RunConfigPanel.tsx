@@ -134,6 +134,18 @@ export function RunConfigPanel(props: Props) {
             min={1}
             onChange={(event) => props.onChange({ maxSteps: Number(event.target.value) })}
           />
+          <div className="mt-1 flex gap-1">
+            {[100, 500, 1000, 5000].map((n) => (
+              <button
+                key={n}
+                type="button"
+                className="flex-1 rounded-lg border border-slate-200 bg-slate-50 py-0.5 text-xs text-slate-600 hover:bg-slate-100"
+                onClick={() => props.onChange({ maxSteps: n })}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
         </label>
 
         <label className="block text-sm font-medium">

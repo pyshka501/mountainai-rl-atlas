@@ -102,6 +102,18 @@ class CartPoleTabularEnv:
         self._visit_counts[state] += 1
         return state
 
+    def reset_to(self, x: float, x_dot: float = 0.0,
+                 theta: float = 0.0, theta_dot: float = 0.0) -> int:
+        """Reset to specific continuous state for episode replay."""
+        self._x = x
+        self._x_dot = x_dot
+        self._theta = theta
+        self._theta_dot = theta_dot
+        self._step_count = 0
+        state = self._encode_state(x, x_dot, theta, theta_dot)
+        self._current_trajectory = [state]
+        return state
+
     def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
         force = self._FORCE_MAG if action == 1 else -self._FORCE_MAG
 
