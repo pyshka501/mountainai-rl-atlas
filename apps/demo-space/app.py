@@ -1670,7 +1670,8 @@ def cp_preview_initial(theta_deg: float) -> str:
          "pole_angle": theta, "pole_angular_velocity": 0.0, "action": -1, "done": False}, 1)
 
 
-def cp_train(algo_id: str, steps: int, seed: int):
+def cp_train_and_run(algo_id: str, steps: int, seed: int, theta_deg: float):
+    """Train algo on CartPole, then immediately run a greedy episode from theta_deg."""
     try:
         env = make_env("cartpole-v1")
         algo = make_algo(algo_id, env, int(seed))
@@ -1678,28 +1679,17 @@ def cp_train(algo_id: str, steps: int, seed: int):
             algo.train_step()
         pol = algo.policy()
         ev_mean, ev_std = algo.evaluate(episodes=5)
-        html = (f"<div style='padding:8px 12px;background:#f0fdf4;border:1px solid #bbf7d0;"
-                f"border-radius:8px;font-size:13px;'>✓ Trained <b>{int(steps)}</b> steps — "
-                f"eval mean reward: <b>{ev_mean:.1f} ± {ev_std:.1f}</b><br>"
-                f"<span style='color:#64748b;font-size:11px;'>Set angle and click Run Episode ↓</span></div>")
-        return pol, html
+        frames = _cartpole_run_episode(env, pol, theta_deg * math.pi / 180.0)
+        status = (f"<div style='padding:6px 12px;background:#f0fdf4;border:1px solid #bbf7d0;"
+                  f"border-radius:8px;font-size:13px;'>✓ Trained <b>{int(steps)}</b> steps — "
+                  f"eval: <b>{ev_mean:.1f} ± {ev_std:.1f}</b> &nbsp;·&nbsp; "
+                  f"episode: <b>{len(frames) - 1}</b> steps survived</div>")
+        slider_upd = gr.update(minimum=0, maximum=len(frames) - 1, value=0, step=1)
+        return frames, slider_upd, _cp_frame_to_html(frames[0], len(frames)), status
     except Exception as exc:  # noqa: BLE001
-        return [], (f"<div style='padding:8px;background:#fef2f2;border:1px solid #fca5a5;"
-                    f"border-radius:8px;'><b>Error:</b> {exc}</div>")
-
-
-def cp_run_episode(policy: list, theta_deg: float):
-    if not policy:
-        return [], gr.update(minimum=0, maximum=0, value=0), (
-            "<div style='padding:12px;color:#64748b;font-size:13px;'>Train the algorithm first.</div>")
-    try:
-        env = make_env("cartpole-v1")
-        frames = _cartpole_run_episode(env, policy, theta_deg * math.pi / 180.0)
-        return (frames,
-                gr.update(minimum=0, maximum=len(frames) - 1, value=0, step=1),
-                _cp_frame_to_html(frames[0], len(frames)))
-    except Exception as exc:  # noqa: BLE001
-        return [], gr.update(minimum=0, maximum=0, value=0), f"<div>Error: {exc}</div>"
+        err = (f"<div style='padding:8px;background:#fef2f2;border:1px solid #fca5a5;"
+               f"border-radius:8px;'><b>Error:</b> {exc}</div>")
+        return [], gr.update(minimum=0, maximum=0, value=0), "", err
 
 
 def cp_render_frame(idx: int, frames: list) -> str:
@@ -1875,9 +1865,9 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
         # ── Tab 3: CartPole Playground ─────────────────────────────────────────
         with gr.Tab("CartPole Playground"):
             gr.Markdown(
-                "**Step 1 — Train** an algorithm on CartPole. "
-                "**Step 2 — Set angle** with the slider. "
-                "**Step 3 — Run Episode** and replay it step by step."
+                "**Step 1 — Configure** algorithm and training steps. "
+                "**Step 2 — Set initial angle** with the slider. "
+                "**Step 3 — Click Train & Run Episode** to train and immediately replay the episode."
             )
 
             with gr.Row():
@@ -1887,14 +1877,13 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                     cp_seed = gr.Number(label="Seed", value=42, precision=0)
                     cp_train_steps = gr.Slider(
                         label="Training Steps", minimum=50, maximum=10000, value=500, step=50)
-                    cp_train_btn = gr.Button("1. Train", variant="primary")
                     cp_train_status = gr.HTML()
                 with gr.Column(scale=1):
                     cp_theta_sl = gr.Slider(
                         label="Initial pole angle (degrees)",
                         minimum=-10.0, maximum=10.0, value=5.0, step=0.5)
                     cp_setup_preview = gr.HTML(value=cp_preview_initial(5.0))
-                    cp_run_ep_btn = gr.Button("2. Run Episode", variant="secondary")
+            cp_train_btn = gr.Button("Train & Run Episode", variant="primary")
 
             with gr.Group():
                 gr.Markdown("**Episode Replay**")
@@ -1907,7 +1896,6 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                         ["0.5x", "1x", "2x", "4x"], value="2x", label="Speed", scale=3)
                 cp_frame_html = gr.HTML()
 
-            cp_policy_state = gr.State([])
             cp_frames_state = gr.State([])
             cp_step_state = gr.State(0)
             cp_ep_timer = gr.Timer(value=0.5, active=False)
@@ -1915,14 +1903,10 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
             cp_theta_sl.change(fn=cp_preview_initial, inputs=[cp_theta_sl],
                                outputs=[cp_setup_preview])
 
-            cp_train_btn.click(fn=cp_train,
-                               inputs=[cp_algo_dd, cp_train_steps, cp_seed],
-                               outputs=[cp_policy_state, cp_train_status])
-
-            cp_run_ep_btn.click(fn=cp_run_episode,
-                                inputs=[cp_policy_state, cp_theta_sl],
-                                outputs=[cp_frames_state, cp_step_slider, cp_frame_html]
-                                ).then(fn=lambda: 0, outputs=[cp_step_state])
+            cp_train_btn.click(fn=cp_train_and_run,
+                               inputs=[cp_algo_dd, cp_train_steps, cp_seed, cp_theta_sl],
+                               outputs=[cp_frames_state, cp_step_slider, cp_frame_html, cp_train_status]
+                               ).then(fn=lambda: 0, outputs=[cp_step_state])
 
             cp_step_slider.change(fn=cp_render_frame,
                                   inputs=[cp_step_slider, cp_frames_state],
