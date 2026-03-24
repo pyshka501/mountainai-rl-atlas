@@ -135,7 +135,7 @@ export function RunConfigPanel(props: Props) {
             onChange={(event) => props.onChange({ maxSteps: Number(event.target.value) })}
           />
           <div className="mt-1 flex gap-1">
-            {[100, 500, 1000, 5000].map((n) => (
+            {[200, 1000, 5000, 10000].map((n) => (
               <button
                 key={n}
                 type="button"

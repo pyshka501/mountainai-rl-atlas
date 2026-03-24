@@ -51,7 +51,7 @@ export function RunDashboard({ catalog }: Props) {
   const [envId, setEnvId] = useState(catalog.environments[0]?.id ?? 'gridworld-v1');
   const [algoId, setAlgoId] = useState(catalog.algorithms[0]?.id ?? 'q-learning-v1');
   const [seed, setSeed] = useState(42);
-  const [maxSteps, setMaxSteps] = useState(40);
+  const [maxSteps, setMaxSteps] = useState(200);
   const [evalInterval, setEvalInterval] = useState(10);
   const [maxEpisodeSteps, setMaxEpisodeSteps] = useState(60);
 
