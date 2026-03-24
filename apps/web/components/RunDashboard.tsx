@@ -3,6 +3,8 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { CatalogResponse, Snapshot, TrainingEvent } from '../lib/types';
+import { BlackjackStrategyViz } from './BlackjackStrategyViz';
+import { CartPoleViz } from './CartPoleViz';
 import { GridHeatmap } from './GridHeatmap';
 import { LearningCurves } from './LearningCurves';
 import { RunConfigPanel } from './RunConfigPanel';
@@ -30,6 +32,17 @@ function buildPayload(
     budget: { max_steps: maxSteps, eval_interval: evalInterval, max_episode_steps: maxEpisodeSteps },
     render: { include_snapshots: true, include_trajectories: true },
   };
+}
+
+function envType(snapshot: Snapshot | null): string {
+  return (snapshot?.env as { env_type?: string } | undefined)?.env_type ?? 'grid';
+}
+
+function EnvViz({ snapshot, label }: { snapshot: Snapshot | null; label?: string }) {
+  const type = envType(snapshot);
+  if (type === 'cartpole') return <CartPoleViz snapshot={snapshot} label={label} />;
+  if (type === 'blackjack') return <BlackjackStrategyViz snapshot={snapshot} label={label} />;
+  return <GridHeatmap snapshot={snapshot} label={label} />;
 }
 
 export function RunDashboard({ catalog }: Props) {
@@ -288,14 +301,14 @@ export function RunDashboard({ catalog }: Props) {
 
         {/* Main content */}
         <div className="space-y-5">
-          {/* Grids — side by side in compare mode */}
+          {/* Visualization — adapts to env type (grid / cartpole / blackjack) */}
           {compareMode ? (
             <div className="grid gap-4 lg:grid-cols-2">
-              <GridHeatmap snapshot={snapshot} label={`Canvas — ${primaryAlgoName}`} />
-              <GridHeatmap snapshot={compareSnapshot} label={`Canvas — ${compareAlgoName}`} />
+              <EnvViz snapshot={snapshot} label={`${primaryAlgoName}`} />
+              <EnvViz snapshot={compareSnapshot} label={`${compareAlgoName}`} />
             </div>
           ) : (
-            <GridHeatmap snapshot={snapshot} />
+            <EnvViz snapshot={snapshot} />
           )}
 
           {/* Learning curves (overlay both series) */}
@@ -308,7 +321,9 @@ export function RunDashboard({ catalog }: Props) {
             compareLabel={compareAlgoName}
           />
 
-          <TrajectoryReplay snapshot={snapshot} />
+          {envType(snapshot) === 'grid' || envType(snapshot) === 'cartpole' || !snapshot ? (
+            <TrajectoryReplay snapshot={snapshot} />
+          ) : null}
         </div>
       </div>
     </main>

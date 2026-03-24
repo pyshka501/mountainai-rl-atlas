@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .blackjack import BlackjackEnv
+from .cartpole import CartPoleTabularEnv
 from .environments import (
     CliffWalkingEnv,
     FourRoomsEnv,
@@ -16,6 +18,8 @@ ENV_REGISTRY = {
     "maze-v1": MazeEnv,
     "fourrooms-v1": FourRoomsEnv,
     "windy-gridworld-v1": WindyGridWorldEnv,
+    "cartpole-v1": CartPoleTabularEnv,
+    "blackjack-v1": BlackjackEnv,
 }
 
 

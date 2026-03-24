@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import statistics
 from dataclasses import dataclass, field
 
+import numpy as np
 import gradio as gr
 
 
@@ -118,10 +120,219 @@ class WindyGridEnv(TabularGridEnv):
         return row * w + col
 
 
+# ── CartPole environment ───────────────────────────────────────────────────────
+
+
+class CartPoleTabularEnv:
+    """Discretized CartPole: continuous physics → 162 tabular states (3×3×6×3)."""
+
+    env_type = "cartpole"
+    _GRAVITY = 9.8
+    _MASS_CART = 1.0
+    _MASS_POLE = 0.1
+    _TOTAL_MASS = 1.1
+    _POLE_HALF_LEN = 0.5
+    _POLE_MASS_LEN = 0.05
+    _FORCE_MAG = 10.0
+    _TAU = 0.02
+    _X_THRESHOLD = 2.4
+    _THETA_THRESHOLD = 0.2095
+    _POS_BOUNDS = [-0.8, 0.8]
+    _VEL_BOUNDS = [-0.5, 0.5]
+    _ANG_BOUNDS = [-0.105, -0.042, 0.0, 0.042, 0.105]
+    _ANGVEL_BOUNDS = [-0.75, 0.75]
+    _N_POS, _N_VEL, _N_ANG, _N_ANGVEL = 3, 3, 6, 3
+
+    def __init__(self, seed: int = 42):
+        self.rng = random.Random(seed)
+        self._x = self._x_dot = self._theta = self._theta_dot = 0.0
+        self._step_count = 0
+        self._trajectory: list[int] = []
+        self._visit_counts = [0] * self.state_count
+
+    @property
+    def state_count(self) -> int:
+        return self._N_POS * self._N_VEL * self._N_ANG * self._N_ANGVEL
+
+    @property
+    def action_count(self) -> int:
+        return 2
+
+    @staticmethod
+    def _digi(val: float, bounds: list[float]) -> int:
+        for i, b in enumerate(bounds):
+            if val < b:
+                return i
+        return len(bounds)
+
+    def _encode(self, x: float, xd: float, th: float, thd: float) -> int:
+        pb = self._digi(x, self._POS_BOUNDS)
+        vb = self._digi(xd, self._VEL_BOUNDS)
+        ab = self._digi(th, self._ANG_BOUNDS)
+        avb = self._digi(thd, self._ANGVEL_BOUNDS)
+        return pb * self._N_VEL * self._N_ANG * self._N_ANGVEL + vb * self._N_ANG * self._N_ANGVEL + ab * self._N_ANGVEL + avb
+
+    def reset(self) -> int:
+        self._x = self.rng.uniform(-0.05, 0.05)
+        self._x_dot = self.rng.uniform(-0.05, 0.05)
+        self._theta = self.rng.uniform(-0.05, 0.05)
+        self._theta_dot = self.rng.uniform(-0.05, 0.05)
+        self._step_count = 0
+        s = self._encode(self._x, self._x_dot, self._theta, self._theta_dot)
+        self._trajectory = [s]
+        self._visit_counts[s] += 1
+        return s
+
+    def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
+        force = self._FORCE_MAG if action == 1 else -self._FORCE_MAG
+        ct, st = math.cos(self._theta), math.sin(self._theta)
+        temp = (force + self._POLE_MASS_LEN * self._theta_dot ** 2 * st) / self._TOTAL_MASS
+        th_acc = (self._GRAVITY * st - ct * temp) / (
+            self._POLE_HALF_LEN * (4.0 / 3.0 - self._MASS_POLE * ct ** 2 / self._TOTAL_MASS))
+        x_acc = temp - self._POLE_MASS_LEN * th_acc * ct / self._TOTAL_MASS
+        self._x += self._TAU * self._x_dot
+        self._x_dot += self._TAU * x_acc
+        self._theta += self._TAU * self._theta_dot
+        self._theta_dot += self._TAU * th_acc
+        self._step_count += 1
+        term = abs(self._x) > self._X_THRESHOLD or abs(self._theta) > self._THETA_THRESHOLD
+        reward = 0.0 if term else 1.0
+        s = self._encode(self._x, self._x_dot, self._theta, self._theta_dot)
+        self._trajectory.append(s)
+        self._visit_counts[s] += 1
+        return s, reward, term, False, {}
+
+    def is_terminal(self, state: int) -> bool:
+        return False
+
+    def snapshot(self) -> dict:
+        return {
+            "env_type": "cartpole",
+            "cart_position": round(self._x, 4),
+            "cart_velocity": round(self._x_dot, 4),
+            "pole_angle": round(self._theta, 4),
+            "pole_angular_velocity": round(self._theta_dot, 4),
+            "x_threshold": self._X_THRESHOLD,
+            "theta_threshold": self._THETA_THRESHOLD,
+            "state_count": self.state_count,
+            "action_count": self.action_count,
+            "visit_counts": list(self._visit_counts),
+            "trajectory": list(self._trajectory),
+        }
+
+
+# ── Blackjack environment ──────────────────────────────────────────────────────
+
+
+class BlackjackEnv:
+    """Sutton & Barto Blackjack (Example 5.1) — 360 tabular states."""
+
+    env_type = "blackjack"
+    _N_PLAYER, _N_DEALER, _N_ACE = 18, 10, 2
+
+    def __init__(self, seed: int = 42):
+        self.rng = random.Random(seed)
+        self._player_hand: list[int] = []
+        self._dealer_hand: list[int] = []
+        self._current_state = 0
+        self._trajectory: list[int] = []
+        self._visit_counts = [0] * self.state_count
+
+    @property
+    def state_count(self) -> int:
+        return self._N_PLAYER * self._N_DEALER * self._N_ACE
+
+    @property
+    def action_count(self) -> int:
+        return 2
+
+    def _draw(self) -> int:
+        return min(self.rng.randint(1, 13), 10)
+
+    @staticmethod
+    def _hand_val(hand: list[int]) -> tuple[int, bool]:
+        t = sum(hand)
+        ace = 1 in hand
+        return (t + 10, True) if ace and t + 10 <= 21 else (t, False)
+
+    def _encode(self, ps: int, dc: int, ua: bool) -> int:
+        return (max(0, min(17, ps - 4)) * self._N_DEALER + max(0, min(9, dc - 1))) * self._N_ACE + int(ua)
+
+    def _decode(self, s: int) -> tuple[int, int, bool]:
+        ua = s % self._N_ACE
+        dc = (s // self._N_ACE) % self._N_DEALER
+        ps = s // (self._N_DEALER * self._N_ACE)
+        return ps + 4, dc + 1, bool(ua)
+
+    def reset(self) -> int:
+        self._player_hand = [self._draw(), self._draw()]
+        self._dealer_hand = [self._draw()]
+        ps, ua = self._hand_val(self._player_hand)
+        state = self._encode(max(4, min(21, ps)), self._dealer_hand[0], ua)
+        self._current_state = state
+        self._trajectory = [state]
+        self._visit_counts[state] += 1
+        return state
+
+    def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
+        ps, _ua = self._hand_val(self._player_hand)
+        dc = self._dealer_hand[0]
+        if action == 1:  # Hit
+            self._player_hand.append(self._draw())
+            new_ps, new_ua = self._hand_val(self._player_hand)
+            if new_ps > 21:
+                state = self._encode(max(4, min(21, new_ps)), dc, new_ua)
+                self._current_state = state
+                self._trajectory.append(state)
+                self._visit_counts[state] += 1
+                return state, -1.0, True, False, {}
+            state = self._encode(new_ps, dc, new_ua)
+            self._current_state = state
+            self._trajectory.append(state)
+            self._visit_counts[state] += 1
+            return state, 0.0, False, False, {}
+        else:  # Stick
+            dh = list(self._dealer_hand)
+            while True:
+                ds, _ = self._hand_val(dh)
+                if ds >= 17:
+                    break
+                dh.append(self._draw())
+            ds, _ = self._hand_val(dh)
+            reward = 1.0 if (ds > 21 or ps > ds) else (0.0 if ps == ds else -1.0)
+            state = self._current_state
+            self._trajectory.append(state)
+            self._visit_counts[state] += 1
+            return state, reward, True, False, {}
+
+    def is_terminal(self, state: int) -> bool:
+        return False
+
+    def _state_info(self) -> list[dict]:
+        return [{"state": s, "player_sum": ps, "dealer_card": dc, "usable_ace": ua}
+                for s in range(self.state_count)
+                for ps, dc, ua in [self._decode(s)]]
+
+    def snapshot(self) -> dict:
+        ps, ua = self._hand_val(self._player_hand) if self._player_hand else (0, False)
+        return {
+            "env_type": "blackjack",
+            "player_hand": list(self._player_hand),
+            "dealer_card": self._dealer_hand[0] if self._dealer_hand else 0,
+            "player_sum": ps,
+            "usable_ace": ua,
+            "state_info": self._state_info(),
+            "state_count": self.state_count,
+            "action_count": self.action_count,
+            "visit_counts": list(self._visit_counts),
+            "trajectory": list(self._trajectory),
+        }
+
+
 # ── Environment factory ───────────────────────────────────────────────────────
 
 
-def make_env(env_id: str) -> TabularGridEnv:
+def make_env(env_id: str):
     if env_id == "gridworld-v1":
         return TabularGridEnv(
             GridSpec(width=5, height=5, start_state=0, goal_states={24},
@@ -186,6 +397,10 @@ def make_env(env_id: str) -> TabularGridEnv:
                      step_reward=-1.0, goal_reward=0.0)
         )
         return env
+    if env_id == "cartpole-v1":
+        return CartPoleTabularEnv(seed=42)
+    if env_id == "blackjack-v1":
+        return BlackjackEnv(seed=42)
     raise ValueError(f"Unknown environment: {env_id}")
 
 
@@ -478,6 +693,166 @@ def build_trajectory_html(trajectory: list[int]) -> str:
     )
 
 
+# ── CartPole visualization ────────────────────────────────────────────────────
+
+
+def build_cartpole_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    x = env_state.get("cart_position", 0.0)
+    theta = env_state.get("pole_angle", 0.0)
+    x_thresh = env_state.get("x_threshold", 2.4)
+    theta_thresh = env_state.get("theta_threshold", 0.2095)
+
+    W, H = 420, 200
+    ground_y = 160
+    cart_w, cart_h = 60, 24
+    pole_len = 90
+    wheel_r = 8
+
+    cart_x = W / 2 + (x / x_thresh) * (W / 2 - cart_w / 2 - 20)
+    pole_top_x = cart_x + pole_len * math.sin(theta)
+    pole_top_y = ground_y - cart_h - pole_len * math.cos(theta)
+
+    pct = abs(theta) / theta_thresh
+    pole_color = "#ef4444" if pct > 0.8 else ("#f97316" if pct > 0.5 else "#22c55e")
+    theta_deg = math.degrees(theta)
+    theta_thresh_deg = math.degrees(theta_thresh)
+
+    t_mark1 = W / 2 - (W / 2 - cart_w / 2 - 20)
+    t_mark2 = W / 2 + (W / 2 - cart_w / 2 - 20)
+
+    svg = (
+        f"<svg viewBox='0 0 {W} {H}' style='width:100%;max-height:200px;background:#f8fafc;"
+        f"border:1px solid #e2e8f0;border-radius:8px;display:block;margin-bottom:8px;'>"
+        f"<line x1='20' y1='{ground_y + cart_h // 2 + wheel_r}' x2='{W - 20}' y2='{ground_y + cart_h // 2 + wheel_r}' "
+        f"stroke='#94a3b8' stroke-width='2'/>"
+        f"<line x1='{t_mark1:.1f}' y1='{ground_y - 24}' x2='{t_mark1:.1f}' y2='{ground_y + cart_h // 2 + wheel_r + 4}' "
+        f"stroke='#fca5a5' stroke-width='1.5' stroke-dasharray='4 3'/>"
+        f"<line x1='{t_mark2:.1f}' y1='{ground_y - 24}' x2='{t_mark2:.1f}' y2='{ground_y + cart_h // 2 + wheel_r + 4}' "
+        f"stroke='#fca5a5' stroke-width='1.5' stroke-dasharray='4 3'/>"
+        f"<rect x='{cart_x - cart_w / 2:.1f}' y='{ground_y - cart_h}' width='{cart_w}' height='{cart_h}' "
+        f"rx='5' fill='#3b82f6' opacity='0.85'/>"
+        f"<circle cx='{cart_x - cart_w / 2 + wheel_r + 4:.1f}' cy='{ground_y + wheel_r - 4}' r='{wheel_r}' fill='#1e40af'/>"
+        f"<circle cx='{cart_x + cart_w / 2 - wheel_r - 4:.1f}' cy='{ground_y + wheel_r - 4}' r='{wheel_r}' fill='#1e40af'/>"
+        f"<line x1='{cart_x:.1f}' y1='{ground_y - cart_h}' x2='{pole_top_x:.1f}' y2='{pole_top_y:.1f}' "
+        f"stroke='{pole_color}' stroke-width='6' stroke-linecap='round'/>"
+        f"<circle cx='{pole_top_x:.1f}' cy='{pole_top_y:.1f}' r='5' fill='{pole_color}'/>"
+        f"<text x='{cart_x + 10:.0f}' y='{ground_y - cart_h - 8}' font-size='10' fill='#475569'>"
+        f"θ={theta_deg:.1f}° / ±{theta_thresh_deg:.0f}°</text>"
+        f"</svg>"
+    )
+
+    # Stats row
+    stats = (
+        "<div style='display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px;'>"
+    )
+    for lbl, val in [
+        ("Cart pos", f"{x:.3f}"),
+        ("Cart vel", f"{env_state.get('cart_velocity', 0.0):.3f}"),
+        ("Pole angle", f"{theta_deg:.2f}°"),
+        ("Angular vel", f"{env_state.get('pole_angular_velocity', 0.0):.3f}"),
+    ]:
+        stats += (
+            f"<div style='border:1px solid #e2e8f0;border-radius:7px;padding:5px 7px;text-align:center;background:#fff;'>"
+            f"<div style='font-size:9px;color:#94a3b8;'>{lbl}</div>"
+            f"<div style='font-size:12px;font-weight:600;color:#1e293b;'>{val}</div></div>"
+        )
+    stats += "</div>"
+
+    heading = f"<h3 style='margin:0 0 6px;font-size:14px;'>{title or 'CartPole — Pole Balance'}</h3>"
+    return f"<div style='padding:4px;'>{heading}{svg}{stats}</div>"
+
+
+# ── Blackjack strategy visualization ─────────────────────────────────────────
+
+
+def build_blackjack_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    state_info = env_state.get("state_info", [])
+    if not state_info or not policy:
+        return "<div style='padding:10px;color:#999;font-size:12px;'>No strategy data yet.</div>"
+
+    max_abs_val = max((abs(values[s["state"]]) for s in state_info if s["state"] < len(values)), default=1.0) or 1.0
+
+    def cell_color(val: float, action: int) -> str:
+        intensity = min(1.0, abs(val) / max_abs_val)
+        if action == 1:  # Hit — green
+            g = int(150 + intensity * 80)
+            return f"rgb(60,{g},80)"
+        else:  # Stick — red
+            r = int(160 + intensity * 80)
+            return f"rgb({r},60,60)"
+
+    def make_table(use_ace: bool, table_title: str) -> str:
+        infos = [s for s in state_info if s["usable_ace"] == use_ace]
+        lookup: dict[tuple[int, int], tuple[int, float]] = {}
+        for info in infos:
+            si = info["state"]
+            if si < len(policy):
+                lookup[(info["player_sum"], info["dealer_card"])] = (policy[si], values[si] if si < len(values) else 0.0)
+
+        header = "<tr><th style='font-size:9px;color:#94a3b8;padding:1px 3px;'>P\\D</th>"
+        for dc in range(1, 11):
+            dc_lbl = "A" if dc == 1 else str(dc)
+            header += f"<th style='font-size:9px;color:#94a3b8;width:22px;padding:1px;'>{dc_lbl}</th>"
+        header += "</tr>"
+
+        rows = ""
+        for ps in range(21, 3, -1):
+            row = f"<tr><td style='font-size:9px;font-weight:600;color:#475569;padding:1px 3px;text-align:right;'>{ps}</td>"
+            for dc in range(1, 11):
+                a, v = lookup.get((ps, dc), (0, 0.0))
+                bg = cell_color(v, a)
+                action_label = "H" if a == 1 else "S"
+                row += (
+                    f"<td title='{action_label} Q={v:.2f}' style='background:{bg};width:22px;height:18px;"
+                    f"font-size:8px;color:#fff;text-align:center;font-weight:700;border-radius:2px;'>{action_label}</td>"
+                )
+            rows += row + "</tr>"
+
+        return (
+            f"<div style='margin-bottom:10px;'>"
+            f"<div style='font-size:11px;font-weight:600;color:#334155;margin-bottom:4px;'>{table_title}</div>"
+            f"<table style='border-collapse:separate;border-spacing:1px;'>{header}{rows}</table>"
+            f"<div style='font-size:9px;color:#94a3b8;margin-top:3px;'>"
+            f"<span style='background:rgb(60,200,80);color:#fff;padding:0 4px;border-radius:2px;'>H</span> Hit &nbsp;"
+            f"<span style='background:rgb(210,60,60);color:#fff;padding:0 4px;border-radius:2px;'>S</span> Stick"
+            f"</div></div>"
+        )
+
+    heading = f"<h3 style='margin:0 0 6px;font-size:14px;'>{title or 'Blackjack — Learned Strategy'}</h3>"
+    desc = "<p style='font-size:11px;color:#64748b;margin:0 0 8px;'>Rows=player sum (4–21) · Columns=dealer showing (A–10)</p>"
+    no_ace_tbl = make_table(False, "Without usable ace")
+    ace_tbl = make_table(True, "With usable ace")
+    tables = (
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;'>"
+        f"{no_ace_tbl}{ace_tbl}</div>"
+    )
+
+    # Current hand info
+    hand_html = ""
+    if env_state.get("player_hand"):
+        hand_html = (
+            f"<div style='font-size:11px;color:#475569;margin-bottom:8px;"
+            f"background:#f8fafc;border:1px solid #e2e8f0;border-radius:7px;padding:6px 9px;'>"
+            f"Hand: {env_state['player_hand']} (sum {env_state.get('player_sum', '?')}"
+            f"{'  usable ace' if env_state.get('usable_ace') else ''}) &nbsp;|&nbsp; "
+            f"Dealer: {env_state.get('dealer_card', '?')}</div>"
+        )
+
+    return f"<div style='padding:4px;'>{heading}{desc}{hand_html}{tables}</div>"
+
+
+# ── Environment visualization dispatcher ─────────────────────────────────────
+
+
+def build_env_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    env_type = env_state.get("env_type", "grid")
+    if env_type == "cartpole":
+        return build_cartpole_html(env_state, policy, values, title)
+    if env_type == "blackjack":
+        return build_blackjack_html(env_state, policy, values, title)
+    return build_grid_html(env_state, policy, values, title)
+
+
 # ── Algorithm info ────────────────────────────────────────────────────────────
 
 ALGO_INFO: dict[str, dict] = {
@@ -589,72 +964,77 @@ ALGO_INFO: dict[str, dict] = {
         ),
         "hyperparams": "γ, ε",
     },
+    "dqn-v1": {
+        "formula": "Q(S,A) ← Q(S,A) + α[R + γ max<sub>a</sub> Q<sub>target</sub>(S',a) − Q(S,A)]  |  θ<sup>−</sup> ← θ every C steps",
+        "pseudocode": (
+            "Initialize online net θ, target net θ⁻ = θ\n"
+            "Initialize replay buffer D\n"
+            "for each episode:\n"
+            "  S ← start\n"
+            "  for each step:\n"
+            "    A ← ε-greedy(Q(S,·; θ))\n"
+            "    S', R, done ← env.step(A)\n"
+            "    D.push(S, A, R, S', done)\n"
+            "    sample mini-batch from D\n"
+            "    y = R + γ·max_a Q(S',a; θ⁻)  [if not done]\n"
+            "    θ ← θ − α·∇(Q(S,A;θ) − y)²\n"
+            "    every C steps: θ⁻ ← θ\n"
+            "  ε ← max(ε_min, ε · decay)"
+        ),
+        "character": (
+            "Deep Q-Network (DQN). Replaces the Q-table with a 2-layer MLP. "
+            "Experience replay breaks correlations; target network stabilises training. "
+            "Works on any tabular env via one-hot encoding — ideal for CartPole and Blackjack."
+        ),
+        "hyperparams": "lr, γ, ε, ε_decay, hidden_size, batch_size, target_update_freq",
+    },
 }
 
 # ── Compatibility notes (algo_id → env_id → note) ────────────────────────────
 
 COMPAT_NOTES: dict[str, dict[str, dict]] = {
     "td0-v1": {
-        "maze-v1": {
-            "level": "info",
-            "msg": "TD(0) propagates values one step at a time. Long maze paths require many episodes before goal reward reaches the start. Increase training steps.",
-        },
-        "fourrooms-v1": {
-            "level": "warning",
-            "msg": "FourRooms has very long optimal paths. TD(0) value propagation is slow — policy quality will be poor with default step count. Increase max steps significantly.",
-        },
-        "windy-gridworld-v1": {
-            "level": "info",
-            "msg": "Wind is part of the deterministic model. TD(0) lookahead accounts for wind correctly, but convergence may require more episodes.",
-        },
+        "maze-v1": {"level": "info", "msg": "TD(0) propagates values one step at a time. Long maze paths require many episodes before goal reward reaches the start. Increase training steps."},
+        "fourrooms-v1": {"level": "warning", "msg": "FourRooms has very long optimal paths. TD(0) value propagation is slow — policy quality will be poor with default step count."},
+        "windy-gridworld-v1": {"level": "info", "msg": "Wind is part of the deterministic model. TD(0) lookahead accounts for wind correctly, but convergence may require more episodes."},
+        "cartpole-v1": {"level": "error", "msg": "TD(0) uses model-based lookahead for action selection. CartPole has no analytical model — this run will fail."},
+        "blackjack-v1": {"level": "error", "msg": "TD(0) needs model_step for greedy lookahead. Blackjack is stochastic — this run will fail."},
     },
     "monte-carlo-v1": {
-        "maze-v1": {
-            "level": "info",
-            "msg": "Long episodes in the maze increase return variance. MC will learn, but slower than TD. Consider more training steps.",
-        },
-        "fourrooms-v1": {
-            "level": "warning",
-            "msg": "Episodes in FourRooms can be extremely long (agent gets stuck between rooms). Very high variance — MC may not converge well. Consider TD or DP methods instead.",
-        },
-        "windy-gridworld-v1": {
-            "level": "info",
-            "msg": "Wind increases episode length and therefore MC return variance. More training steps recommended.",
-        },
-        "cliffwalking-v1": {
-            "level": "info",
-            "msg": "Cliff resets create short truncated episodes. MC still works but cliff avoidance takes longer to learn than with TD methods.",
-        },
+        "maze-v1": {"level": "info", "msg": "Long episodes in the maze increase return variance. MC will learn, but slower than TD. Consider more training steps."},
+        "fourrooms-v1": {"level": "warning", "msg": "Episodes in FourRooms can be extremely long. Very high variance — MC may not converge well. Consider TD or DP methods."},
+        "windy-gridworld-v1": {"level": "info", "msg": "Wind increases episode length and MC return variance. More training steps recommended."},
+        "cliffwalking-v1": {"level": "info", "msg": "Cliff resets create short truncated episodes. MC still works but cliff avoidance takes longer than with TD."},
+        "cartpole-v1": {"level": "info", "msg": "Monte Carlo on CartPole works but converges slowly. More steps needed than TD methods."},
+        "blackjack-v1": {"level": "ok", "msg": "Monte Carlo is the classic algorithm for Blackjack (Sutton & Barto, Chapter 5). Short episodes and clear returns make it ideal."},
     },
     "value-iteration-v1": {
-        "windy-gridworld-v1": {
-            "level": "ok",
-            "msg": "VI uses model_step which includes wind. Finds the wind-optimal policy quickly and exactly.",
-        },
-        "maze-v1": {
-            "level": "ok",
-            "msg": "VI handles maze walls correctly — sweep-based updates are unaffected by path length.",
-        },
-        "fourrooms-v1": {
-            "level": "ok",
-            "msg": "VI is unaffected by episode length — model-based updates propagate values globally each sweep.",
-        },
+        "windy-gridworld-v1": {"level": "ok", "msg": "VI uses model_step which includes wind. Finds the wind-optimal policy quickly and exactly."},
+        "maze-v1": {"level": "ok", "msg": "VI handles maze walls correctly — sweep-based updates are unaffected by path length."},
+        "fourrooms-v1": {"level": "ok", "msg": "VI is unaffected by episode length — model-based updates propagate values globally each sweep."},
+        "cartpole-v1": {"level": "error", "msg": "Value Iteration requires a deterministic transition model. CartPole has no analytical model — this run will fail."},
+        "blackjack-v1": {"level": "error", "msg": "Value Iteration requires a deterministic model. Blackjack has stochastic card draws — this run will fail."},
+    },
+    "policy-iteration-v1": {
+        "fourrooms-v1": {"level": "ok", "msg": "Policy Iteration is unaffected by episode length — evaluates policy analytically."},
+        "cartpole-v1": {"level": "error", "msg": "Policy Iteration requires model_step. CartPole has no analytical model — this run will fail."},
+        "blackjack-v1": {"level": "error", "msg": "Policy Iteration requires model_step. Blackjack is stochastic — this run will fail."},
     },
     "sarsa-v1": {
-        "cliffwalking-v1": {
-            "level": "info",
-            "msg": "SARSA learns a safer upper path, avoiding the cliff (on-policy, conservative). Compare with Q-Learning to see the difference!",
-        },
-        "fourrooms-v1": {
-            "level": "info",
-            "msg": "On-policy exploration through narrow doorways takes time. More steps or slightly lower ε helps.",
-        },
+        "cliffwalking-v1": {"level": "info", "msg": "SARSA learns a safer upper path, avoiding the cliff (on-policy, conservative). Compare with Q-Learning!"},
+        "fourrooms-v1": {"level": "info", "msg": "On-policy exploration through narrow doorways takes time. More steps or slightly lower ε helps."},
+        "cartpole-v1": {"level": "info", "msg": "SARSA works on discretized CartPole. Increase max_steps to 200+ for meaningful pole-balancing behaviour."},
+        "blackjack-v1": {"level": "info", "msg": "SARSA learns a slightly conservative strategy in Blackjack. On-policy updates account for exploration."},
     },
     "q-learning-v1": {
-        "cliffwalking-v1": {
-            "level": "info",
-            "msg": "Q-Learning finds the optimal cliff-edge path (off-policy, bootstraps with max Q). Compare with SARSA!",
-        },
+        "cliffwalking-v1": {"level": "info", "msg": "Q-Learning finds the optimal cliff-edge path (off-policy, bootstraps with max Q). Compare with SARSA!"},
+        "blackjack-v1": {"level": "info", "msg": "Q-Learning works well for Blackjack. Converges to near-optimal strategy. Compare with Monte Carlo."},
+        "cartpole-v1": {"level": "info", "msg": "Q-Learning on discretized CartPole converges faster than Monte Carlo. Increase max_steps to 200+."},
+    },
+    "dqn-v1": {
+        "cartpole-v1": {"level": "ok", "msg": "DQN is the recommended algorithm for CartPole. Watch epsilon decay — exploration starts at 1.0 and decays per episode."},
+        "blackjack-v1": {"level": "ok", "msg": "DQN on Blackjack learns a near-optimal hit/stick strategy. Compare the strategy table with Monte Carlo."},
+        "gridworld-v1": {"level": "info", "msg": "DQN on 25-state GridWorld uses one-hot encoding. Works correctly but no advantage over Q-Learning — great for understanding neural Q-functions."},
     },
 }
 
@@ -937,7 +1317,142 @@ class MonteCarloAlgo(BaseAlgo):
         return [max(self.q[s]) for s in range(self.state_count)]
 
 
-def make_algo(algo_id: str, env: TabularGridEnv, seed: int) -> BaseAlgo:
+class DQNAlgo:
+    """Deep Q-Network with 2-layer MLP, experience replay, and target network."""
+
+    def __init__(self, env, seed: int):
+        self.env = env
+        self.gamma = 0.99
+        self.epsilon = 1.0
+        self.epsilon_min = 0.05
+        self.epsilon_decay = 0.995
+        self.lr = 0.005
+        self.hidden = 64
+        self.batch_size = 32
+        self.target_update_freq = 20
+        self.max_episode_steps = 500
+        self.state_count = env.state_count
+        self.action_count = env.action_count
+        self._rng_py = random.Random(seed)
+        self._rng_np = np.random.RandomState(seed)
+        # Network weights (He init)
+        s1 = np.sqrt(2.0 / self.state_count)
+        s2 = np.sqrt(2.0 / self.hidden)
+        self._W1 = self._rng_np.randn(self.state_count, self.hidden) * s1
+        self._b1 = np.zeros(self.hidden)
+        self._W2 = self._rng_np.randn(self.hidden, self.hidden) * s2
+        self._b2 = np.zeros(self.hidden)
+        self._W3 = self._rng_np.randn(self.hidden, self.action_count) * s2
+        self._b3 = np.zeros(self.action_count)
+        # Target network (copy)
+        self._tW1, self._tb1 = self._W1.copy(), self._b1.copy()
+        self._tW2, self._tb2 = self._W2.copy(), self._b2.copy()
+        self._tW3, self._tb3 = self._W3.copy(), self._b3.copy()
+        # Replay buffer (circular lists)
+        self._buf_cap = 2000
+        self._buf: list[tuple] = []
+        self._buf_pos = 0
+        self._learn_steps = 0
+
+    def _oh(self, s: int) -> np.ndarray:
+        x = np.zeros(self.state_count, dtype=np.float32)
+        x[s] = 1.0
+        return x
+
+    def _fwd(self, x: np.ndarray, target: bool = False) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        W1, b1 = (self._tW1, self._tb1) if target else (self._W1, self._b1)
+        W2, b2 = (self._tW2, self._tb2) if target else (self._W2, self._b2)
+        W3, b3 = (self._tW3, self._tb3) if target else (self._W3, self._b3)
+        z1 = x @ W1 + b1; a1 = np.maximum(0.0, z1)
+        z2 = a1 @ W2 + b2; a2 = np.maximum(0.0, z2)
+        return a1, a2, a2 @ W3 + b3
+
+    def _push(self, s, a, r, ns, done):
+        item = (s, a, r, ns, done)
+        if len(self._buf) < self._buf_cap:
+            self._buf.append(item)
+        else:
+            self._buf[self._buf_pos] = item
+        self._buf_pos = (self._buf_pos + 1) % self._buf_cap
+
+    def _learn(self) -> None:
+        if len(self._buf) < self.batch_size:
+            return
+        idx = self._rng_np.choice(len(self._buf), self.batch_size, replace=False)
+        batch = [self._buf[i] for i in idx]
+        n = len(batch)
+        dW3 = np.zeros_like(self._W3)
+        db3 = np.zeros_like(self._b3)
+        dW2 = np.zeros_like(self._W2)
+        db2 = np.zeros_like(self._b2)
+        dW1 = np.zeros_like(self._W1)
+        db1 = np.zeros_like(self._b1)
+        for s, a, r, ns, done in batch:
+            x = self._oh(s); xn = self._oh(ns)
+            a1, a2, q = self._fwd(x)
+            _, _, qt = self._fwd(xn, target=True)
+            target = r if done else r + self.gamma * float(np.max(qt))
+            err = q[a] - target
+            do = np.zeros(self.action_count); do[a] = err
+            da2 = do @ self._W3.T; dz2 = da2 * (a2 @ self._W2 + self._b2 > 0)
+            da1 = dz2 @ self._W2.T; dz1 = da1 * (x @ self._W1 + self._b1 > 0)
+            dW3 += a2[:, None] * do[None, :]; db3 += do
+            dW2 += a1[:, None] * dz2[None, :]; db2 += dz2
+            dW1 += x[:, None] * dz1[None, :]; db1 += dz1
+        self._W3 -= self.lr * dW3 / n; self._b3 -= self.lr * db3 / n
+        self._W2 -= self.lr * dW2 / n; self._b2 -= self.lr * db2 / n
+        self._W1 -= self.lr * dW1 / n; self._b1 -= self.lr * db1 / n
+        self._learn_steps += 1
+        if self._learn_steps % self.target_update_freq == 0:
+            self._tW1, self._tb1 = self._W1.copy(), self._b1.copy()
+            self._tW2, self._tb2 = self._W2.copy(), self._b2.copy()
+            self._tW3, self._tb3 = self._W3.copy(), self._b3.copy()
+
+    def train_step(self) -> tuple[float, int]:
+        s = self.env.reset()
+        total, length = 0.0, 0
+        for _ in range(self.max_episode_steps):
+            if self._rng_py.random() < self.epsilon:
+                a = self._rng_py.randrange(self.action_count)
+            else:
+                _, _, q = self._fwd(self._oh(s))
+                a = int(np.argmax(q))
+            ns, r, done, _, _ = self.env.step(a)
+            self._push(s, a, r, ns, done)
+            self._learn()
+            total += r; length += 1; s = ns
+            if done:
+                break
+        self.epsilon = max(self.epsilon_min, self.epsilon * self.epsilon_decay)
+        return total, length
+
+    def policy(self) -> list[int]:
+        pol = []
+        for s in range(self.state_count):
+            _, _, q = self._fwd(self._oh(s))
+            pol.append(int(np.argmax(q)))
+        return pol
+
+    def values(self) -> list[float]:
+        return [float(np.max(self._fwd(self._oh(s))[2])) for s in range(self.state_count)]
+
+    def evaluate(self, episodes: int = 5) -> tuple[float, float]:
+        pol = self.policy()
+        rewards: list[float] = []
+        for _ in range(episodes):
+            s = self.env.reset()
+            total = 0.0
+            for _ in range(self.max_episode_steps):
+                a = pol[s]
+                ns, r, term, _, _ = self.env.step(a)
+                total += r; s = ns
+                if term:
+                    break
+            rewards.append(total)
+        return statistics.fmean(rewards), statistics.pstdev(rewards) if len(rewards) > 1 else 0.0
+
+
+def make_algo(algo_id: str, env, seed: int):
     mapping = {
         "value-iteration-v1": ValueIterationAlgo,
         "policy-iteration-v1": PolicyIterationAlgo,
@@ -945,6 +1460,7 @@ def make_algo(algo_id: str, env: TabularGridEnv, seed: int) -> BaseAlgo:
         "sarsa-v1": SarsaAlgo,
         "q-learning-v1": QLearningAlgo,
         "monte-carlo-v1": MonteCarloAlgo,
+        "dqn-v1": DQNAlgo,
     }
     if algo_id not in mapping:
         raise ValueError(f"Unknown algorithm: {algo_id}")
@@ -959,10 +1475,12 @@ SPEED_TO_INTERVAL = {"0.5x": 2.0, "1x": 1.0, "2x": 0.5, "4x": 0.25}
 ENV_CHOICES = [
     "gridworld-v1", "cliffwalking-v1", "frozenlake-v1",
     "maze-v1", "fourrooms-v1", "windy-gridworld-v1",
+    "cartpole-v1", "blackjack-v1",
 ]
 ALGO_CHOICES = [
     "value-iteration-v1", "policy-iteration-v1",
     "td0-v1", "sarsa-v1", "q-learning-v1", "monte-carlo-v1",
+    "dqn-v1",
 ]
 
 
@@ -989,9 +1507,9 @@ def run_training(env_id: str, algo_id: str, seed: int, max_steps: int):
 
         eval_mean, eval_std = algo.evaluate(episodes=5)
         last = snapshots[-1]
-        grid_html = build_grid_html(last["env_state"], last["policy"], last["values"])
+        grid_html = build_env_html(last["env_state"], last["policy"], last["values"])
         curves_html = build_curves_html(rewards, lengths)
-        traj_html = build_trajectory_html(last["env_state"]["trajectory"])
+        traj_html = build_trajectory_html(last["env_state"].get("trajectory", []))
         summary = {
             "status": "completed", "env_id": env_id, "algo_id": algo_id,
             "seed": int(seed), "steps": int(max_steps),
@@ -1019,9 +1537,9 @@ def render_snapshot(step_idx: int, snapshots: list) -> tuple[str, str, str]:
     idx = max(0, min(int(step_idx), len(snapshots) - 1))
     snap = snapshots[idx]
     return (
-        build_grid_html(snap["env_state"], snap["policy"], snap["values"]),
+        build_env_html(snap["env_state"], snap["policy"], snap["values"]),
         build_curves_html(snap["rewards"], snap["lengths"]),
-        build_trajectory_html(snap["env_state"]["trajectory"]),
+        build_trajectory_html(snap["env_state"].get("trajectory", [])),
     )
 
 
@@ -1061,8 +1579,8 @@ def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_ste
         a1_name = algo1_id.replace("-v1", "").replace("-", " ").title()
         a2_name = algo2_id.replace("-v1", "").replace("-", " ").title()
 
-        grid1 = build_grid_html(r1["env_state"], r1["policy"], r1["values"], title=f"[{a1_name}] Policy/Value")
-        grid2 = build_grid_html(r2["env_state"], r2["policy"], r2["values"], title=f"[{a2_name}] Policy/Value")
+        grid1 = build_env_html(r1["env_state"], r1["policy"], r1["values"], title=f"[{a1_name}]")
+        grid2 = build_env_html(r2["env_state"], r2["policy"], r2["values"], title=f"[{a2_name}]")
         curves = build_curves_html(
             r1["rewards"], r1["lengths"],
             compare_rewards=r2["rewards"],
@@ -1092,10 +1610,10 @@ def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_ste
 
 # ── Gradio UI ─────────────────────────────────────────────────────────────────
 
-with gr.Blocks(title="RL Atlas — Tabular RL Playground", theme=gr.themes.Soft()) as demo:
+with gr.Blocks(title="RL Atlas — RL Playground") as demo:
     gr.Markdown(
-        "# RL Atlas — Tabular RL Playground\n"
-        "Classic tabular RL algorithms on grid environments. "
+        "# RL Atlas — Reinforcement Learning Playground\n"
+        "Tabular RL + Deep RL (DQN) on grid environments, CartPole, and Blackjack. "
         "Train, replay step-by-step, inspect algorithm formulas, and compare algorithms side-by-side."
     )
 
@@ -1243,4 +1761,4 @@ with gr.Blocks(title="RL Atlas — Tabular RL Playground", theme=gr.themes.Soft(
 
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860)
+    demo.launch(server_name="0.0.0.0", server_port=7860, theme=gr.themes.Soft())

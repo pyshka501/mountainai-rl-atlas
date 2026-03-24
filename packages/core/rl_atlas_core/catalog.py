@@ -43,6 +43,20 @@ ENVIRONMENT_CATALOG = [
         description="Sutton & Barto Example 6.5. Upward wind varies by column, distorting optimal paths.",
         supported_env_types=["tabular"],
     ),
+    CatalogEntry(
+        id="cartpole-v1",
+        family="control",
+        name="CartPole",
+        description="Balance a pole on a cart. Continuous physics discretized into 162 states. Classic benchmark for control algorithms.",
+        supported_env_types=["cartpole"],
+    ),
+    CatalogEntry(
+        id="blackjack-v1",
+        family="card",
+        name="Blackjack",
+        description="Hit or stick to beat the dealer without exceeding 21. 360 tabular states. Visualizes the optimal strategy table.",
+        supported_env_types=["blackjack"],
+    ),
 ]
 
 ALGORITHM_CATALOG = [
@@ -93,5 +107,23 @@ ALGORITHM_CATALOG = [
         description="Every-visit MC control with epsilon-greedy. Unbiased returns, high variance.",
         supported_env_types=["tabular"],
         default_hyperparameters={"gamma": 0.99, "epsilon": 0.1},
+    ),
+    CatalogEntry(
+        id="dqn-v1",
+        family="deep",
+        name="DQN",
+        description="Deep Q-Network with experience replay and target network. 2-layer MLP trained with mini-batch SGD.",
+        supported_env_types=["tabular", "cartpole", "blackjack"],
+        default_hyperparameters={
+            "gamma": 0.99,
+            "epsilon": 1.0,
+            "epsilon_min": 0.05,
+            "epsilon_decay": 0.995,
+            "lr": 0.005,
+            "hidden_size": 64,
+            "batch_size": 32,
+            "replay_capacity": 2000,
+            "target_update_freq": 20,
+        },
     ),
 ]

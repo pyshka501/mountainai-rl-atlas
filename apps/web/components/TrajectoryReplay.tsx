@@ -2,14 +2,14 @@
 
 import { useMemo, useState } from 'react';
 
-import { Snapshot } from '../lib/types';
+import { GridEnvState, Snapshot } from '../lib/types';
 
 type Props = {
   snapshot: Snapshot | null;
 };
 
 export function TrajectoryReplay({ snapshot }: Props) {
-  const trajectory = snapshot?.env.trajectory ?? [];
+  const trajectory = (snapshot?.env as GridEnvState | undefined)?.trajectory ?? [];
   const [index, setIndex] = useState(0);
 
   const currentState = useMemo(() => {
