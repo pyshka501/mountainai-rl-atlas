@@ -329,6 +329,133 @@ class BlackjackEnv:
         }
 
 
+# ── Bandit environments and algorithms ────────────────────────────────────────
+
+
+class StationaryBanditEnv:
+    """k-armed stationary Gaussian bandit. True Q*(a) ~ N(0,1), rewards ~ N(Q*(a), 1)."""
+
+    def __init__(self, k: int = 10, seed: int = 42):
+        self.k = k
+        self.np_rng = np.random.RandomState(seed)
+        self.q_star: list[float] = list(self.np_rng.randn(k))
+        self.optimal_action: int = int(np.argmax(self.q_star))
+
+    def step(self, action: int) -> float:
+        return float(self.np_rng.normal(self.q_star[action], 1.0))
+
+
+class EpsGreedyBandit:
+    """ε-greedy bandit with sample averaging."""
+
+    def __init__(self, k: int, epsilon: float = 0.1, seed: int = 42):
+        self.k = k
+        self.epsilon = epsilon
+        self.rng = random.Random(seed)
+        self.q: list[float] = [0.0] * k
+        self.n: list[int] = [0] * k
+
+    def select_action(self) -> int:
+        if self.rng.random() < self.epsilon:
+            return self.rng.randrange(self.k)
+        return argmax(self.q)
+
+    def update(self, a: int, r: float) -> None:
+        self.n[a] += 1
+        self.q[a] += (r - self.q[a]) / self.n[a]
+
+    @property
+    def q_estimates(self) -> list[float]:
+        return self.q
+
+
+class UCBBandit:
+    """UCB1 bandit: select action with highest upper confidence bound."""
+
+    def __init__(self, k: int, c: float = 2.0, seed: int = 42):
+        self.k = k
+        self.c = c
+        self.rng = random.Random(seed)
+        self.q: list[float] = [0.0] * k
+        self.n: list[int] = [0] * k
+        self.t = 0
+
+    def select_action(self) -> int:
+        for a in range(self.k):
+            if self.n[a] == 0:
+                return a
+        self.t += 1
+        ucb = [self.q[a] + self.c * math.sqrt(math.log(self.t) / self.n[a]) for a in range(self.k)]
+        return argmax(ucb)
+
+    def update(self, a: int, r: float) -> None:
+        self.n[a] += 1
+        self.q[a] += (r - self.q[a]) / self.n[a]
+
+    @property
+    def q_estimates(self) -> list[float]:
+        return self.q
+
+
+class GradientBandit:
+    """Gradient bandit algorithm with soft-max action preferences and reward baseline."""
+
+    def __init__(self, k: int, alpha: float = 0.1, seed: int = 42):
+        self.k = k
+        self.alpha = alpha
+        self.np_rng = np.random.RandomState(seed)
+        self.h: list[float] = [0.0] * k
+        self.baseline = 0.0
+        self.t = 0
+
+    def _softmax(self) -> list[float]:
+        h = np.array(self.h)
+        e = np.exp(h - np.max(h))
+        return list(e / e.sum())
+
+    def select_action(self) -> int:
+        probs = self._softmax()
+        return int(self.np_rng.choice(self.k, p=probs))
+
+    def update(self, a: int, r: float) -> None:
+        self.t += 1
+        self.baseline += (r - self.baseline) / self.t
+        probs = self._softmax()
+        for i in range(self.k):
+            if i == a:
+                self.h[i] += self.alpha * (r - self.baseline) * (1 - probs[i])
+            else:
+                self.h[i] -= self.alpha * (r - self.baseline) * probs[i]
+
+    @property
+    def q_estimates(self) -> list[float]:
+        return self._softmax()
+
+
+class ThompsonSamplingBandit:
+    """Beta-Bernoulli Thompson Sampling. Rewards binarised: r > 0 → success."""
+
+    def __init__(self, k: int, seed: int = 42):
+        self.k = k
+        self.np_rng = np.random.RandomState(seed)
+        self.alpha: list[float] = [1.0] * k
+        self.beta_: list[float] = [1.0] * k
+
+    def select_action(self) -> int:
+        samples = [float(self.np_rng.beta(self.alpha[a], self.beta_[a])) for a in range(self.k)]
+        return argmax(samples)
+
+    def update(self, a: int, r: float) -> None:
+        if r > 0:
+            self.alpha[a] += 1.0
+        else:
+            self.beta_[a] += 1.0
+
+    @property
+    def q_estimates(self) -> list[float]:
+        return [self.alpha[a] / (self.alpha[a] + self.beta_[a]) for a in range(self.k)]
+
+
 # ── Environment factory ───────────────────────────────────────────────────────
 
 
@@ -988,6 +1115,32 @@ ALGO_INFO: dict[str, dict] = {
         ),
         "hyperparams": "lr, γ, ε, ε_decay, hidden_size, batch_size, target_update_freq",
     },
+    "tdn-v1": {
+        "formula": "G<sub>t:t+n</sub> = Σ<sub>k=1..n</sub> γ<sup>k-1</sup>R<sub>t+k</sub> + γ<sup>n</sup>Q(S<sub>t+n</sub>,A<sub>t+n</sub>)  |  Q(S,A) += α[G<sub>t:t+n</sub> − Q(S,A)]",
+        "pseudocode": (
+            "Initialize Q(s,a) = 0\n"
+            "for each episode:\n"
+            "  S,A ← start, ε-greedy(Q)\n"
+            "  T ← ∞\n"
+            "  for t = 0,1,2,...:\n"
+            "    if t < T:\n"
+            "      take A_t, observe R_{t+1}, S_{t+1}\n"
+            "      if terminal: T ← t+1\n"
+            "      else: A_{t+1} ← ε-greedy(Q(S_{t+1},·))\n"
+            "    τ ← t − n + 1\n"
+            "    if τ ≥ 0:\n"
+            "      G ← Σ γ^(i-τ-1)R[i]  (i=τ+1 to min(τ+n,T))\n"
+            "      if τ+n < T: G += γ^n Q(S[τ+n], A[τ+n])\n"
+            "      Q(S[τ],A[τ]) += α(G − Q(S[τ],A[τ]))\n"
+            "    if τ = T−1: break"
+        ),
+        "character": (
+            "n-step Sarsa (on-policy). n=1 is identical to Sarsa. Large n approaches Monte Carlo. "
+            "Interpolates bias–variance trade-off along n. "
+            "n=3–8 often outperforms both extremes on medium-length tasks."
+        ),
+        "hyperparams": "α, γ, ε, n",
+    },
 }
 
 # ── Compatibility notes (algo_id → env_id → note) ────────────────────────────
@@ -1035,6 +1188,13 @@ COMPAT_NOTES: dict[str, dict[str, dict]] = {
         "cartpole-v1": {"level": "ok", "msg": "DQN is the recommended algorithm for CartPole. Watch epsilon decay — exploration starts at 1.0 and decays per episode."},
         "blackjack-v1": {"level": "ok", "msg": "DQN on Blackjack learns a near-optimal hit/stick strategy. Compare the strategy table with Monte Carlo."},
         "gridworld-v1": {"level": "info", "msg": "DQN on 25-state GridWorld uses one-hot encoding. Works correctly but no advantage over Q-Learning — great for understanding neural Q-functions."},
+    },
+    "tdn-v1": {
+        "cliffwalking-v1": {"level": "info",    "msg": "n-step Sarsa on CliffWalking. Larger n may find safer paths. Start with n=3–10."},
+        "maze-v1":         {"level": "info",    "msg": "Maze rewards are sparse. Larger n propagates the goal signal faster. Try n=8–20."},
+        "fourrooms-v1":    {"level": "warning", "msg": "Very long episodes. High n greatly increases variance. Use n=3–5."},
+        "cartpole-v1":     {"level": "info",    "msg": "n-step Sarsa works on discretized CartPole. n=3–8 often outperforms 1-step Sarsa."},
+        "blackjack-v1":    {"level": "info",    "msg": "Short Blackjack episodes limit useful n. n>5 behaves similarly to Monte Carlo here."},
     },
 }
 
@@ -1317,6 +1477,74 @@ class MonteCarloAlgo(BaseAlgo):
         return [max(self.q[s]) for s in range(self.state_count)]
 
 
+class TDNAlgo(BaseAlgo):
+    """n-step Sarsa (on-policy TD control). n=1 → Sarsa, large n → Monte Carlo."""
+
+    def __init__(self, env, seed: int):
+        super().__init__(env, seed)
+        self.n = 5
+        self.q = [[0.0] * self.action_count for _ in range(self.state_count)]
+
+    def train_step(self) -> tuple[float, int]:
+        states: list[int] = []
+        actions: list[int] = []
+        rewards: list[float] = []
+
+        s = self.env.reset()
+        a = eps_greedy(self.q[s], self.epsilon, self.rng)
+        states.append(s)
+        actions.append(a)
+
+        T = float("inf")
+        t = 0
+        total = 0.0
+
+        while True:
+            if t < T:
+                if t >= self.max_episode_steps:
+                    T = t
+                else:
+                    ns, r, term, _, _ = self.env.step(actions[t])
+                    rewards.append(r)
+                    total += r
+                    if term:
+                        T = t + 1
+                    else:
+                        na = eps_greedy(self.q[ns], self.epsilon, self.rng)
+                        states.append(ns)
+                        actions.append(na)
+
+            tau = t - self.n + 1
+            if tau >= 0:
+                end = int(min(tau + self.n, T))
+                G = sum(
+                    self.gamma ** (i - tau - 1) * rewards[i]
+                    for i in range(tau + 1, end + 1)
+                    if i - 1 < len(rewards)
+                )
+                if tau + self.n < T and tau + self.n < len(states):
+                    sn = states[tau + self.n]
+                    an = actions[tau + self.n]
+                    G += self.gamma ** self.n * self.q[sn][an]
+                if tau < len(states) and tau < len(actions):
+                    st, at = states[tau], actions[tau]
+                    self.q[st][at] += self.alpha * (G - self.q[st][at])
+
+            t += 1
+            if T != float("inf") and tau >= T - 1:
+                break
+            if t > self.max_episode_steps + self.n + 5:
+                break
+
+        return total, len(rewards)
+
+    def policy(self) -> list[int]:
+        return [argmax(self.q[s]) for s in range(self.state_count)]
+
+    def values(self) -> list[float]:
+        return [max(self.q[s]) for s in range(self.state_count)]
+
+
 class DQNAlgo:
     """Deep Q-Network with 2-layer MLP, experience replay, and target network."""
 
@@ -1452,7 +1680,7 @@ class DQNAlgo:
         return statistics.fmean(rewards), statistics.pstdev(rewards) if len(rewards) > 1 else 0.0
 
 
-def make_algo(algo_id: str, env, seed: int):
+def make_algo(algo_id: str, env, seed: int, **kwargs):
     mapping = {
         "value-iteration-v1": ValueIterationAlgo,
         "policy-iteration-v1": PolicyIterationAlgo,
@@ -1460,11 +1688,21 @@ def make_algo(algo_id: str, env, seed: int):
         "sarsa-v1": SarsaAlgo,
         "q-learning-v1": QLearningAlgo,
         "monte-carlo-v1": MonteCarloAlgo,
+        "tdn-v1": TDNAlgo,
         "dqn-v1": DQNAlgo,
     }
     if algo_id not in mapping:
         raise ValueError(f"Unknown algorithm: {algo_id}")
-    return mapping[algo_id](env, seed)
+    algo = mapping[algo_id](env, seed)
+    if "alpha" in kwargs:
+        algo.alpha = float(kwargs["alpha"])
+    if "gamma" in kwargs:
+        algo.gamma = float(kwargs["gamma"])
+    if "epsilon" in kwargs:
+        algo.epsilon = float(kwargs["epsilon"])
+    if "n" in kwargs and hasattr(algo, "n"):
+        algo.n = max(1, int(kwargs["n"]))
+    return algo
 
 
 # ── Training logic ────────────────────────────────────────────────────────────
@@ -1480,14 +1718,15 @@ ENV_CHOICES = [
 ALGO_CHOICES = [
     "value-iteration-v1", "policy-iteration-v1",
     "td0-v1", "sarsa-v1", "q-learning-v1", "monte-carlo-v1",
+    "tdn-v1",
     "dqn-v1",
 ]
 
 
-def run_training(env_id: str, algo_id: str, seed: int, max_steps: int):
+def run_training(env_id: str, algo_id: str, seed: int, max_steps: int, hp_alpha: float = 0.1, hp_gamma: float = 0.99, hp_epsilon: float = 0.1, hp_n: int = 5):
     try:
         env = make_env(env_id)
-        algo = make_algo(algo_id, env, int(seed))
+        algo = make_algo(algo_id, env, int(seed), alpha=hp_alpha, gamma=hp_gamma, epsilon=hp_epsilon, n=hp_n)
         rewards: list[float] = []
         lengths: list[int] = []
         snapshots: list[Snapshot] = []
@@ -1556,13 +1795,13 @@ def reset_to_start(snapshots: list) -> tuple[int, int, str, str, str]:
     return 0, 0, g, c, t
 
 
-def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_steps: int):
+def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_steps: int, hp_alpha: float = 0.1, hp_gamma: float = 0.99, hp_epsilon: float = 0.1, hp_n: int = 5):
     """Run two algorithms on the same env/seed and return side-by-side results."""
     try:
         results = []
         for algo_id in (algo1_id, algo2_id):
             env = make_env(env_id)
-            algo = make_algo(algo_id, env, int(seed))
+            algo = make_algo(algo_id, env, int(seed), alpha=hp_alpha, gamma=hp_gamma, epsilon=hp_epsilon, n=hp_n)
             rewards: list[float] = []
             lengths: list[int] = []
             for _ in range(int(max_steps)):
@@ -1711,6 +1950,213 @@ def cp_reset_episode(frames: list):
     return 0, 0, _cp_frame_to_html(frames[0], len(frames))
 
 
+# ── Hyperparameter theory ─────────────────────────────────────────────────────
+
+_HP_THEORY = {
+    "alpha": (
+        "Each update moves α × (target − current) toward the target. "
+        "<b>α→0</b>: extremely slow learning, very stable. "
+        "<b>α→1</b>: overwrites entirely with each new observation (unstable). "
+        "Typical: 0.01–0.3."
+    ),
+    "gamma": (
+        "Discount on future rewards. Effective horizon ≈ 1/(1−γ) steps. "
+        "<b>γ→0</b>: myopic — only values immediate reward. "
+        "<b>γ→1</b>: far-sighted — long-term consequences matter equally. "
+        "Use γ&lt;1 to guarantee convergence in continuing tasks."
+    ),
+    "epsilon": (
+        "Fraction of steps taken randomly for exploration. "
+        "<b>ε→0</b>: pure exploitation (risk: local optima). "
+        "<b>ε→1</b>: pure random exploration (learns nothing from Q). "
+        "Typical: 0.05–0.2. Decay ε over time for best results."
+    ),
+    "n": (
+        "Number of look-ahead steps before bootstrapping. "
+        "<b>n=1</b>: Sarsa/Q-learning — low variance, high bias, fast updates. "
+        "<b>n→∞</b>: Monte Carlo — unbiased returns, high variance. "
+        "<b>n=3–8</b>: best bias–variance trade-off for most MDPs. "
+        "Only active for TD(N)."
+    ),
+}
+
+_HP_USED: dict[str, set[str]] = {
+    "value-iteration-v1":  {"gamma"},
+    "policy-iteration-v1": {"gamma"},
+    "td0-v1":              {"alpha", "gamma", "epsilon"},
+    "sarsa-v1":            {"alpha", "gamma", "epsilon"},
+    "q-learning-v1":       {"alpha", "gamma", "epsilon"},
+    "monte-carlo-v1":      {"gamma", "epsilon"},
+    "tdn-v1":              {"alpha", "gamma", "epsilon", "n"},
+    "dqn-v1":              {"alpha", "gamma", "epsilon"},
+}
+
+
+def build_hp_html(algo_id: str, alpha: float, gamma: float, epsilon: float, n: int) -> str:
+    used = _HP_USED.get(algo_id, set())
+    rows = []
+    sym = {"alpha": "α", "gamma": "γ", "epsilon": "ε", "n": "n"}
+    for key, val in [("alpha", alpha), ("gamma", gamma), ("epsilon", epsilon), ("n", n)]:
+        if key not in used:
+            continue
+        rows.append(
+            f"<div style='margin-bottom:8px;padding:6px 8px;"
+            f"background:#f8fafc;border-left:3px solid #3b82f6;border-radius:0 6px 6px 0;'>"
+            f"<b style='font-size:12px;color:#1e40af;'>{sym[key]} = {val}</b>"
+            f"<p style='font-size:11px;color:#475569;margin:3px 0 0 0;line-height:1.5;'>"
+            f"{_HP_THEORY[key]}</p></div>"
+        )
+    if not rows:
+        return "<div style='font-size:11px;color:#94a3b8;padding:4px;'>No tunable hyperparams for this algorithm.</div>"
+    return (
+        "<div style='border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fafbfc;'>"
+        "<b style='font-size:12px;color:#334155;'>Hyperparameter Theory</b>"
+        "<div style='margin-top:8px;'>" + "".join(rows) + "</div></div>"
+    )
+
+
+# ── Bandit Lab ─────────────────────────────────────────────────────────────────
+
+
+def _build_bandit_html(
+    rewards_smooth: list[float],
+    optimal_smooth: list[float],
+    q_star: list[float],
+    q_est: list[float],
+    algo_label: str,
+    k: int,
+    steps: int,
+) -> str:
+    opt_pct = [v * 100.0 for v in optimal_smooth]
+    sp_r = sparkline(rewards_smooth, "#e05c3a", f"Average Reward — {algo_label}")
+    sp_o = sparkline(opt_pct, "#3f6fb5", "% Optimal Action Selected")
+
+    # Bar chart: estimated Q vs true Q*
+    all_vals = q_star + q_est
+    vmin_b = min(all_vals) - 0.2
+    vmax_b = max(all_vals) + 0.2
+    span = max(vmax_b - vmin_b, 1e-6)
+
+    BAR_W, ROW_H, LABEL_W = 340, 18, 30
+    inner_w = BAR_W - LABEL_W - 8
+    svg_h = k * ROW_H + 32
+    zero_frac = (-vmin_b) / span
+    zero_x = LABEL_W + 4 + int(zero_frac * inner_w)
+
+    rows_svg = ""
+    for i in range(k):
+        y = 24 + i * ROW_H
+        is_opt = (i == int(np.argmax(q_star)))
+        outline = "stroke='#f59e0b' stroke-width='1.5'" if is_opt else ""
+
+        # True Q* (light blue)
+        q_px = int(((q_star[i] - vmin_b) / span) * inner_w)
+        x_start = min(zero_x, LABEL_W + 4 + q_px)
+        bar_w = abs(q_px - (zero_x - LABEL_W - 4))
+        rows_svg += f"<rect x='{x_start}' y='{y}' width='{max(bar_w,1)}' height='{ROW_H-3}' fill='#93c5fd' rx='2' {outline}/>"
+
+        # Estimated Q (dark overlay)
+        e_px = int(((q_est[i] - vmin_b) / span) * inner_w)
+        x_start_e = min(zero_x, LABEL_W + 4 + e_px)
+        bar_w_e = abs(e_px - (zero_x - LABEL_W - 4))
+        rows_svg += f"<rect x='{x_start_e}' y='{y}' width='{max(bar_w_e,1)}' height='{ROW_H-3}' fill='#1d4ed8' opacity='0.55' rx='2'/>"
+
+        star = "★ " if is_opt else ""
+        rows_svg += (
+            f"<text x='{LABEL_W}' y='{y + ROW_H - 5}' font-size='9' fill='#475569' text-anchor='end'>"
+            f"{star}A{i}</text>"
+        )
+
+    legend = (
+        f"<text x='{LABEL_W + 4}' y='14' font-size='9' fill='#93c5fd' font-weight='600'>█ True Q*</text>"
+        f"<text x='{LABEL_W + 60}' y='14' font-size='9' fill='#1d4ed8' font-weight='600'>█ Estimated Q</text>"
+        f"<text x='{LABEL_W + 135}' y='14' font-size='9' fill='#f59e0b' font-weight='600'>★ Optimal arm</text>"
+    )
+    bar_svg = (
+        f"<svg viewBox='0 0 {BAR_W} {svg_h}' style='width:100%;max-width:{BAR_W}px;height:{svg_h}px;display:block;'>"
+        f"{legend}"
+        f"<line x1='{zero_x}' y1='18' x2='{zero_x}' y2='{svg_h - 4}' stroke='#cbd5e1' stroke-width='1' stroke-dasharray='3 2'/>"
+        f"{rows_svg}</svg>"
+    )
+    bar_html = (
+        "<div style='padding:8px;border:1px solid #e3e8ee;border-radius:8px;margin-top:8px;'>"
+        f"<b style='font-size:12px;'>Q Estimates after {steps} steps</b>"
+        f"{bar_svg}</div>"
+    )
+
+    final_opt = optimal_smooth[-1] * 100 if optimal_smooth else 0.0
+    final_r = rewards_smooth[-1] if rewards_smooth else 0.0
+    opt_arm = int(np.argmax(q_star))
+    summary = (
+        f"<div style='font-size:11px;color:#64748b;padding:4px 0 8px 0;'>"
+        f"k={k} arms · {steps} steps · optimal arm = A{opt_arm} (Q*={q_star[opt_arm]:.2f}) · "
+        f"last avg reward = {final_r:.3f} · final % optimal = {final_opt:.1f}%</div>"
+    )
+
+    return (
+        "<div>"
+        f"<h3 style='margin:0 0 8px 0;font-size:14px;'>Bandit Lab — {algo_label}</h3>"
+        f"{summary}"
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;'>"
+        f"{sp_r}{sp_o}</div>"
+        f"{bar_html}</div>"
+    )
+
+
+_BANDIT_ALGO_LABELS = {
+    "eps-greedy": "ε-Greedy",
+    "ucb": "UCB1",
+    "gradient": "Gradient Bandit",
+    "thompson": "Thompson Sampling",
+}
+
+
+def run_bandit(algo_type: str, k: int, steps: int, seed: int,
+               epsilon: float, c: float, alpha: float) -> str:
+    try:
+        k, steps, seed = int(k), int(steps), int(seed)
+        env = StationaryBanditEnv(k=k, seed=seed)
+
+        if algo_type == "eps-greedy":
+            algo = EpsGreedyBandit(k=k, epsilon=epsilon, seed=seed)
+        elif algo_type == "ucb":
+            algo = UCBBandit(k=k, c=c, seed=seed)
+        elif algo_type == "gradient":
+            algo = GradientBandit(k=k, alpha=alpha, seed=seed)
+        elif algo_type == "thompson":
+            algo = ThompsonSamplingBandit(k=k, seed=seed)
+        else:
+            return f"<div style='color:red;'>Unknown algorithm: {algo_type}</div>"
+
+        rewards_raw: list[float] = []
+        optimal_raw: list[float] = []
+        for _ in range(steps):
+            a = algo.select_action()
+            r = env.step(a)
+            algo.update(a, r)
+            rewards_raw.append(r)
+            optimal_raw.append(1.0 if a == env.optimal_action else 0.0)
+
+        def smooth(vals: list[float], target: int = 200) -> list[float]:
+            n_vals = len(vals)
+            if n_vals <= target:
+                return vals
+            bucket = n_vals // target
+            return [statistics.fmean(vals[i * bucket:(i + 1) * bucket]) for i in range(target)]
+
+        label = _BANDIT_ALGO_LABELS.get(algo_type, algo_type)
+        return _build_bandit_html(
+            smooth(rewards_raw), smooth(optimal_raw),
+            env.q_star, algo.q_estimates,
+            label, k, steps,
+        )
+    except Exception as exc:
+        return (
+            f"<div style='padding:10px;border:1px solid #fca5a5;background:#fef2f2;"
+            f"border-radius:8px;'><b>Error:</b> {exc}</div>"
+        )
+
+
 # ── Gradio UI ─────────────────────────────────────────────────────────────────
 
 with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as demo:
@@ -1732,8 +2178,14 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                     algo_info_html = gr.HTML(value=build_algo_info_html("q-learning-v1", "gridworld-v1"))
                 with gr.Column(scale=1):
                     seed_num = gr.Number(label="Seed", value=42, precision=0)
-                    max_steps_sl = gr.Slider(label="Training Steps", minimum=10, maximum=10000, value=60, step=10)
+                    max_steps_sl = gr.Slider(label="Training Steps", minimum=10, maximum=100000, value=200, step=10)
                     run_btn = gr.Button("Run Training", variant="primary")
+                    with gr.Accordion("⚙ Hyperparameters", open=False):
+                        hp_alpha_sl = gr.Slider(label="α (learning rate)", minimum=0.001, maximum=1.0, value=0.1, step=0.001)
+                        hp_gamma_sl = gr.Slider(label="γ (discount)", minimum=0.0, maximum=1.0, value=0.99, step=0.01)
+                        hp_eps_sl   = gr.Slider(label="ε (exploration)", minimum=0.0, maximum=1.0, value=0.1, step=0.01)
+                        hp_n_sl     = gr.Slider(label="n  (TD steps, only TD(N))", minimum=1, maximum=100, value=5, step=1)
+                        hp_info_html = gr.HTML(value=build_hp_html("q-learning-v1", 0.1, 0.99, 0.1, 5))
 
             # Replay controls
             with gr.Group():
@@ -1763,16 +2215,23 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
             timer = gr.Timer(value=1.0, active=False)
 
             # Events: algo/env change → update info panel
-            def on_algo_or_env_change(algo_id, env_id):
-                return build_algo_info_html(algo_id, env_id)
+            def on_algo_or_env_change(algo_id, env_id, alpha, gamma, epsilon, n):
+                return build_algo_info_html(algo_id, env_id), build_hp_html(algo_id, alpha, gamma, epsilon, n)
 
-            algo_dd.change(fn=on_algo_or_env_change, inputs=[algo_dd, env_dd], outputs=[algo_info_html])
-            env_dd.change(fn=on_algo_or_env_change, inputs=[algo_dd, env_dd], outputs=[algo_info_html])
+            def on_hp_change(alpha, gamma, epsilon, n, algo_id, env_id):
+                return build_hp_html(algo_id, alpha, gamma, epsilon, n)
+
+            algo_dd.change(fn=on_algo_or_env_change, inputs=[algo_dd, env_dd, hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl], outputs=[algo_info_html, hp_info_html])
+            env_dd.change(fn=on_algo_or_env_change, inputs=[algo_dd, env_dd, hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl], outputs=[algo_info_html, hp_info_html])
+            hp_alpha_sl.change(fn=on_hp_change, inputs=[hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl, algo_dd, env_dd], outputs=[hp_info_html])
+            hp_gamma_sl.change(fn=on_hp_change, inputs=[hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl, algo_dd, env_dd], outputs=[hp_info_html])
+            hp_eps_sl.change(fn=on_hp_change, inputs=[hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl, algo_dd, env_dd], outputs=[hp_info_html])
+            hp_n_sl.change(fn=on_hp_change, inputs=[hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl, algo_dd, env_dd], outputs=[hp_info_html])
 
             # Run
             run_btn.click(
                 fn=run_training,
-                inputs=[env_dd, algo_dd, seed_num, max_steps_sl],
+                inputs=[env_dd, algo_dd, seed_num, max_steps_sl, hp_alpha_sl, hp_gamma_sl, hp_eps_sl, hp_n_sl],
                 outputs=[snapshots_state, grid_out, curves_out, traj_out,
                          summary_json_out, summary_text_out, step_slider],
             ).then(
@@ -1820,7 +2279,7 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
             with gr.Row():
                 cmp_env_dd = gr.Dropdown(label="Environment", choices=ENV_CHOICES, value="cliffwalking-v1")
                 cmp_seed = gr.Number(label="Seed", value=42, precision=0)
-                cmp_steps = gr.Slider(label="Training Steps", minimum=10, maximum=10000, value=80, step=10)
+                cmp_steps = gr.Slider(label="Training Steps", minimum=10, maximum=100000, value=200, step=10)
 
             with gr.Row():
                 cmp_algo1 = gr.Dropdown(label="Algorithm A", choices=ALGO_CHOICES, value="sarsa-v1")
@@ -1829,6 +2288,13 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
             with gr.Row():
                 cmp_algo1_info = gr.HTML(value=build_algo_info_html("sarsa-v1", "cliffwalking-v1"))
                 cmp_algo2_info = gr.HTML(value=build_algo_info_html("q-learning-v1", "cliffwalking-v1"))
+
+            with gr.Accordion("⚙ Hyperparameters (shared for both algorithms)", open=False):
+                cmp_hp_alpha = gr.Slider(label="α (learning rate)", minimum=0.001, maximum=1.0, value=0.1, step=0.001)
+                cmp_hp_gamma = gr.Slider(label="γ (discount)", minimum=0.0, maximum=1.0, value=0.99, step=0.01)
+                cmp_hp_eps   = gr.Slider(label="ε (exploration)", minimum=0.0, maximum=1.0, value=0.1, step=0.01)
+                cmp_hp_n     = gr.Slider(label="n  (TD steps, only TD(N))", minimum=1, maximum=100, value=5, step=1)
+                cmp_hp_info  = gr.HTML(value=build_hp_html("sarsa-v1", 0.1, 0.99, 0.1, 5))
 
             cmp_run_btn = gr.Button("Run Comparison", variant="primary")
 
@@ -1855,10 +2321,16 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                 inputs=[cmp_env_dd, cmp_algo1, cmp_algo2],
                 outputs=[cmp_algo1_info, cmp_algo2_info],
             )
+            def _cmp_hp_update(alpha, gamma, epsilon, n, a1, env):
+                return build_hp_html(a1, alpha, gamma, epsilon, n)
+            cmp_hp_alpha.change(fn=_cmp_hp_update, inputs=[cmp_hp_alpha, cmp_hp_gamma, cmp_hp_eps, cmp_hp_n, cmp_algo1, cmp_env_dd], outputs=[cmp_hp_info])
+            cmp_hp_gamma.change(fn=_cmp_hp_update, inputs=[cmp_hp_alpha, cmp_hp_gamma, cmp_hp_eps, cmp_hp_n, cmp_algo1, cmp_env_dd], outputs=[cmp_hp_info])
+            cmp_hp_eps.change(fn=_cmp_hp_update, inputs=[cmp_hp_alpha, cmp_hp_gamma, cmp_hp_eps, cmp_hp_n, cmp_algo1, cmp_env_dd], outputs=[cmp_hp_info])
+            cmp_hp_n.change(fn=_cmp_hp_update, inputs=[cmp_hp_alpha, cmp_hp_gamma, cmp_hp_eps, cmp_hp_n, cmp_algo1, cmp_env_dd], outputs=[cmp_hp_info])
 
             cmp_run_btn.click(
                 fn=run_comparison,
-                inputs=[cmp_env_dd, cmp_algo1, cmp_algo2, cmp_seed, cmp_steps],
+                inputs=[cmp_env_dd, cmp_algo1, cmp_algo2, cmp_seed, cmp_steps, cmp_hp_alpha, cmp_hp_gamma, cmp_hp_eps, cmp_hp_n],
                 outputs=[cmp_grid1, cmp_grid2, cmp_curves, cmp_summary],
             )
 
@@ -1876,7 +2348,7 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                         label="Algorithm", choices=_CP_ALGO_CHOICES, value="q-learning-v1")
                     cp_seed = gr.Number(label="Seed", value=42, precision=0)
                     cp_train_steps = gr.Slider(
-                        label="Training Steps", minimum=50, maximum=10000, value=500, step=50)
+                        label="Training Steps", minimum=50, maximum=100000, value=500, step=50)
                     cp_train_status = gr.HTML()
                 with gr.Column(scale=1):
                     cp_theta_sl = gr.Slider(
@@ -1931,6 +2403,45 @@ with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as de
                 fn=lambda spd: gr.update(value=SPEED_TO_INTERVAL.get(spd, 0.5)),
                 inputs=[cp_speed_radio], outputs=[cp_ep_timer])
 
+        # ── Tab 4: Bandit Lab ─────────────────────────────────────────────────
+        with gr.Tab("Bandit Lab"):
+            gr.Markdown(
+                "**k-armed bandit algorithms.** Explore exploration strategies on a stationary "
+                "Gaussian k-armed bandit. True arm values Q*(a) ~ N(0,1). "
+                "Rewards ~ N(Q*(a), 1). Tracks average reward and % optimal arm selected."
+            )
+            with gr.Row():
+                with gr.Column(scale=1):
+                    bandit_algo_dd = gr.Dropdown(
+                        label="Algorithm",
+                        choices=["eps-greedy", "ucb", "gradient", "thompson"],
+                        value="eps-greedy",
+                    )
+                    bandit_k = gr.Slider(label="Arms (k)", minimum=2, maximum=20, value=10, step=1)
+                    bandit_steps = gr.Slider(label="Steps", minimum=100, maximum=10000, value=1000, step=100)
+                    bandit_seed = gr.Number(label="Seed", value=42, precision=0)
+                with gr.Column(scale=1):
+                    bandit_epsilon = gr.Slider(label="ε  (ε-greedy exploration rate)", minimum=0.0, maximum=1.0, value=0.1, step=0.01)
+                    bandit_c = gr.Slider(label="c  (UCB confidence level)", minimum=0.1, maximum=5.0, value=2.0, step=0.1)
+                    bandit_alpha = gr.Slider(label="α  (gradient bandit step size)", minimum=0.01, maximum=1.0, value=0.1, step=0.01)
+                    gr.Markdown(
+                        "**Algorithm guide:**\n"
+                        "- **ε-Greedy**: simple baseline, tunes via ε\n"
+                        "- **UCB1**: optimism under uncertainty, tunes via c\n"
+                        "- **Gradient**: soft-max preferences, tunes via α\n"
+                        "- **Thompson**: Bayesian Beta-Bernoulli, no tuning needed"
+                    )
+            bandit_run_btn = gr.Button("Run Bandit Experiment", variant="primary")
+            bandit_out = gr.HTML()
+
+            bandit_run_btn.click(
+                fn=run_bandit,
+                inputs=[bandit_algo_dd, bandit_k, bandit_steps, bandit_seed,
+                        bandit_epsilon, bandit_c, bandit_alpha],
+                outputs=[bandit_out],
+            )
+
 
 if __name__ == "__main__":
+    demo.queue()
     demo.launch(server_name="0.0.0.0", server_port=7860)
