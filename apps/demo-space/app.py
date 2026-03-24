@@ -1610,7 +1610,7 @@ def run_comparison(env_id: str, algo1_id: str, algo2_id: str, seed: int, max_ste
 
 # ── Gradio UI ─────────────────────────────────────────────────────────────────
 
-with gr.Blocks(title="RL Atlas — RL Playground") as demo:
+with gr.Blocks(title="RL Atlas — RL Playground", theme=gr.themes.Soft()) as demo:
     gr.Markdown(
         "# RL Atlas — Reinforcement Learning Playground\n"
         "Tabular RL + Deep RL (DQN) on grid environments, CartPole, and Blackjack. "
@@ -1761,4 +1761,4 @@ with gr.Blocks(title="RL Atlas — RL Playground") as demo:
 
 
 if __name__ == "__main__":
-    demo.launch(server_name="0.0.0.0", server_port=7860, theme=gr.themes.Soft())
+    demo.launch(server_name="0.0.0.0", server_port=7860)
