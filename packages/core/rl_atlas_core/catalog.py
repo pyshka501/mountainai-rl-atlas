@@ -57,6 +57,39 @@ ENVIRONMENT_CATALOG = [
         description="Hit or stick to beat the dealer without exceeding 21. 360 tabular states. Visualizes the optimal strategy table.",
         supported_env_types=["blackjack"],
     ),
+    CatalogEntry(
+        id="car-rental-v1",
+        family="tabular",
+        name="Jack's Car Rental",
+        description=(
+            "Sutton & Barto Example 4.2. Move cars overnight between two rental"
+            " locations to maximize daily profit. 441 states × 11 actions."
+            " Canonical Policy Iteration example."
+        ),
+        supported_env_types=["tabular"],
+    ),
+    CatalogEntry(
+        id="random-walk-v1",
+        family="tabular",
+        name="Random Walk",
+        description=(
+            "Sutton & Barto Example 6.2. Five-state linear chain with terminals"
+            " at both ends. True values are 1/6, 2/6, …, 5/6."
+            " Classic TD(0) vs Monte Carlo demonstration."
+        ),
+        supported_env_types=["tabular"],
+    ),
+    CatalogEntry(
+        id="student-mdp-v1",
+        family="tabular",
+        name="Student MDP",
+        description=(
+            "Textbook Example 3.7 — a 4-state graph MDP (Classes, Pub, Studying,"
+            " Sleep). Optimal V*(Classes) = 7 at γ = 0.9. Ideal for visualising"
+            " the Bellman equation on a small graph."
+        ),
+        supported_env_types=["tabular"],
+    ),
 ]
 
 ALGORITHM_CATALOG = [

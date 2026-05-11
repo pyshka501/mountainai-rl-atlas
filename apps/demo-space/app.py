@@ -329,6 +329,274 @@ class BlackjackEnv:
         }
 
 
+# ── Jack's Car Rental (Книга, раздел 4.8 / Sutton & Barto Example 4.2) ────────
+
+
+class JacksCarRentalEnv:
+    """Two-location car rental. 441 states × 11 actions. Canonical Policy-Iteration example."""
+
+    env_type = "car-rental"
+    MAX_CARS = 20
+    MAX_MOVE = 5
+    RENT_REWARD = 10.0
+    MOVE_COST = 2.0
+    LAMBDA_RENT_A = 3.0
+    LAMBDA_RETURN_A = 3.0
+    LAMBDA_RENT_B = 4.0
+    LAMBDA_RETURN_B = 2.0
+    EPISODE_LEN = 100
+
+    def __init__(self, seed: int = 42):
+        self.rng = random.Random(seed)
+        self._n_a = self.MAX_CARS // 2
+        self._n_b = self.MAX_CARS // 2
+        self._day = 0
+        self._trajectory: list[int] = []
+        self._visit_counts = [0] * self.state_count
+
+    @property
+    def state_count(self) -> int:
+        return (self.MAX_CARS + 1) ** 2
+
+    @property
+    def action_count(self) -> int:
+        return 2 * self.MAX_MOVE + 1
+
+    def _encode(self, n_a: int, n_b: int) -> int:
+        n_a = max(0, min(self.MAX_CARS, n_a))
+        n_b = max(0, min(self.MAX_CARS, n_b))
+        return n_a * (self.MAX_CARS + 1) + n_b
+
+    def _decode(self, s: int) -> tuple[int, int]:
+        return s // (self.MAX_CARS + 1), s % (self.MAX_CARS + 1)
+
+    def _shift(self, action: int) -> int:
+        return action - self.MAX_MOVE
+
+    def _poisson(self, lam: float) -> int:
+        L, k, p = math.exp(-lam), 0, 1.0
+        while True:
+            k += 1
+            p *= self.rng.random()
+            if p <= L:
+                return k - 1
+
+    def reset(self) -> int:
+        self._n_a = self.MAX_CARS // 2
+        self._n_b = self.MAX_CARS // 2
+        self._day = 0
+        s = self._encode(self._n_a, self._n_b)
+        self._trajectory = [s]
+        self._visit_counts[s] += 1
+        return s
+
+    def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
+        shift = self._shift(action)
+        moved = max(-self._n_b, min(self._n_a, shift))
+        self._n_a -= moved
+        self._n_b += moved
+        cost = self.MOVE_COST * abs(moved)
+
+        rented_a = min(self._n_a, self._poisson(self.LAMBDA_RENT_A))
+        rented_b = min(self._n_b, self._poisson(self.LAMBDA_RENT_B))
+        self._n_a -= rented_a
+        self._n_b -= rented_b
+        rev = self.RENT_REWARD * (rented_a + rented_b)
+
+        self._n_a = min(self.MAX_CARS, self._n_a + self._poisson(self.LAMBDA_RETURN_A))
+        self._n_b = min(self.MAX_CARS, self._n_b + self._poisson(self.LAMBDA_RETURN_B))
+
+        self._day += 1
+        term = self._day >= self.EPISODE_LEN
+        s = self._encode(self._n_a, self._n_b)
+        self._trajectory.append(s)
+        self._visit_counts[s] += 1
+        return s, rev - cost, term, False, {}
+
+    def model_step(self, state: int, action: int) -> tuple[int, float, bool]:
+        """Deterministic approximation using Poisson means — keeps VI/PI usable."""
+        n_a, n_b = self._decode(state)
+        shift = self._shift(action)
+        moved = max(-n_b, min(n_a, shift))
+        n_a -= moved
+        n_b += moved
+        cost = self.MOVE_COST * abs(moved)
+        rented_a = min(n_a, self.LAMBDA_RENT_A)
+        rented_b = min(n_b, self.LAMBDA_RENT_B)
+        n_a -= rented_a
+        n_b -= rented_b
+        rev = self.RENT_REWARD * (rented_a + rented_b)
+        n_a = min(self.MAX_CARS, n_a + self.LAMBDA_RETURN_A)
+        n_b = min(self.MAX_CARS, n_b + self.LAMBDA_RETURN_B)
+        return self._encode(int(round(n_a)), int(round(n_b))), rev - cost, False
+
+    def is_terminal(self, state: int) -> bool:
+        return False
+
+    def snapshot(self) -> dict:
+        return {
+            "env_type": "car-rental",
+            "n_a": self._n_a,
+            "n_b": self._n_b,
+            "day": self._day,
+            "max_cars": self.MAX_CARS,
+            "max_move": self.MAX_MOVE,
+            "state_count": self.state_count,
+            "action_count": self.action_count,
+            "visit_counts": list(self._visit_counts),
+            "trajectory": list(self._trajectory),
+        }
+
+
+# ── Random Walk (Книга, раздел 6.1.6 / Sutton & Barto Example 6.2) ────────────
+
+
+class RandomWalkEnv:
+    """5-state linear chain L–A–B–C–D–E–R. True V(s) = s/6. Classic TD vs MC example."""
+
+    env_type = "random-walk"
+    N_STATES = 7
+    START_STATE = 3
+    LEFT_TERMINAL = 0
+    RIGHT_TERMINAL = 6
+    LABELS = ["L", "A", "B", "C", "D", "E", "R"]
+
+    def __init__(self, seed: int = 42):
+        self.rng = random.Random(seed)
+        self._state = self.START_STATE
+        self._trajectory: list[int] = []
+        self._visit_counts = [0] * self.N_STATES
+
+    @property
+    def state_count(self) -> int:
+        return self.N_STATES
+
+    @property
+    def action_count(self) -> int:
+        return 2
+
+    def reset(self) -> int:
+        self._state = self.START_STATE
+        self._trajectory = [self._state]
+        self._visit_counts[self._state] += 1
+        return self._state
+
+    def is_terminal(self, state: int) -> bool:
+        return state in (self.LEFT_TERMINAL, self.RIGHT_TERMINAL)
+
+    def model_step(self, state: int, action: int) -> tuple[int, float, bool]:
+        if self.is_terminal(state):
+            return state, 0.0, True
+        nxt = max(0, state - 1) if action == 0 else min(self.N_STATES - 1, state + 1)
+        reward = 1.0 if nxt == self.RIGHT_TERMINAL else 0.0
+        return nxt, reward, self.is_terminal(nxt)
+
+    def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
+        nxt, r, term = self.model_step(self._state, action)
+        self._state = nxt
+        self._trajectory.append(self._state)
+        self._visit_counts[self._state] += 1
+        return self._state, r, term, False, {}
+
+    def true_values(self) -> list[float]:
+        return [s / 6.0 for s in range(self.N_STATES)]
+
+    def snapshot(self) -> dict:
+        return {
+            "env_type": "random-walk",
+            "state": self._state,
+            "n_states": self.N_STATES,
+            "labels": list(self.LABELS),
+            "start_state": self.START_STATE,
+            "terminals": [self.LEFT_TERMINAL, self.RIGHT_TERMINAL],
+            "true_values": self.true_values(),
+            "state_count": self.state_count,
+            "action_count": self.action_count,
+            "visit_counts": list(self._visit_counts),
+            "trajectory": list(self._trajectory),
+        }
+
+
+# ── Student MDP (Книга, раздел 3.9) ───────────────────────────────────────────
+
+
+class StudentMDPEnv:
+    """4-state graph MDP (Classes, Pub, Studying, Sleep). V*(Classes)=7 at γ=0.9."""
+
+    env_type = "student-mdp"
+    CLASSES, PUB, STUDYING, SLEEP = 0, 1, 2, 3
+    LABELS = ["Занятия", "Рутуб", "Учёба", "Сон"]
+
+    _T = {
+        0: [("посещать",   2, -2.0), ("отвлечься",  1, -1.0)],
+        1: [("выйти",      0, -1.0), ("продолжить", 1, -1.0)],
+        2: [("сдать",      3, +10.0), ("учиться ещё", 2, -2.0)],
+        3: [("спать",      3,  0.0), ("спать",       3,  0.0)],
+    }
+
+    def __init__(self, seed: int = 42):
+        self.rng = random.Random(seed)
+        self._state = self.CLASSES
+        self._step_count = 0
+        self._trajectory: list[int] = []
+        self._visit_counts = [0] * 4
+
+    @property
+    def state_count(self) -> int:
+        return 4
+
+    @property
+    def action_count(self) -> int:
+        return 2
+
+    def reset(self) -> int:
+        self._state = self.CLASSES
+        self._step_count = 0
+        self._trajectory = [self._state]
+        self._visit_counts[self._state] += 1
+        return self._state
+
+    def is_terminal(self, state: int) -> bool:
+        return state == self.SLEEP
+
+    def model_step(self, state: int, action: int) -> tuple[int, float, bool]:
+        if self.is_terminal(state):
+            return state, 0.0, True
+        action = max(0, min(1, action))
+        _, nxt, r = self._T[state][action]
+        return nxt, r, self.is_terminal(nxt)
+
+    def step(self, action: int) -> tuple[int, float, bool, bool, dict]:
+        nxt, r, term = self.model_step(self._state, action)
+        self._state = nxt
+        self._step_count += 1
+        self._trajectory.append(self._state)
+        self._visit_counts[self._state] += 1
+        return self._state, r, term, False, {}
+
+    def edges(self) -> list[dict]:
+        out = []
+        for s, ts in self._T.items():
+            if s == self.SLEEP:
+                continue
+            for ai, (lbl, nxt, r) in enumerate(ts):
+                out.append({"from": s, "to": nxt, "action": ai, "label": lbl, "reward": r})
+        return out
+
+    def snapshot(self) -> dict:
+        return {
+            "env_type": "student-mdp",
+            "state": self._state,
+            "labels": list(self.LABELS),
+            "edges": self.edges(),
+            "terminal_states": [self.SLEEP],
+            "state_count": self.state_count,
+            "action_count": self.action_count,
+            "visit_counts": list(self._visit_counts),
+            "trajectory": list(self._trajectory),
+        }
+
+
 # ── Bandit environments and algorithms ────────────────────────────────────────
 
 
@@ -528,6 +796,12 @@ def make_env(env_id: str):
         return CartPoleTabularEnv(seed=42)
     if env_id == "blackjack-v1":
         return BlackjackEnv(seed=42)
+    if env_id == "car-rental-v1":
+        return JacksCarRentalEnv(seed=42)
+    if env_id == "random-walk-v1":
+        return RandomWalkEnv(seed=42)
+    if env_id == "student-mdp-v1":
+        return StudentMDPEnv(seed=42)
     raise ValueError(f"Unknown environment: {env_id}")
 
 
@@ -968,6 +1242,274 @@ def build_blackjack_html(env_state: dict, policy: list[int], values: list[float]
     return f"<div style='padding:4px;'>{heading}{desc}{hand_html}{tables}</div>"
 
 
+# ── Jack's Car Rental visualization ──────────────────────────────────────────
+
+
+def build_car_rental_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    """21×21 heatmap: x-axis = cars at A, y-axis = cars at B. Color = V(s), arrow = action."""
+    max_cars = int(env_state.get("max_cars", 20))
+    max_move = int(env_state.get("max_move", 5))
+    side = max_cars + 1  # 21
+    n_a, n_b = int(env_state.get("n_a", 0)), int(env_state.get("n_b", 0))
+    day = int(env_state.get("day", 0))
+
+    vmin = min(values) if values else 0.0
+    vmax = max(values) if values else 0.0
+
+    # Action symbols: -5…+5  (negative = move B→A, positive = move A→B)
+    def action_label(a: int) -> str:
+        shift = a - max_move
+        if shift == 0:
+            return "•"
+        return f"{shift:+d}"
+
+    # Build a compact HTML table grid. We orient with B (location 2) increasing
+    # downward to mirror the textbook plot.
+    rows: list[str] = []
+    for b in range(max_cars, -1, -1):
+        row_cells: list[str] = []
+        # Y-axis label on the left
+        row_cells.append(
+            f"<td style='font-size:8px;color:#94a3b8;padding:0 4px;text-align:right;"
+            f"font-family:monospace;'>{b}</td>"
+        )
+        for a in range(0, max_cars + 1):
+            state = a * (max_cars + 1) + b
+            v = values[state] if state < len(values) else 0.0
+            pol = policy[state] if state < len(policy) else max_move
+            bg = value_color(v, vmin, vmax)
+            highlight = ""
+            if a == n_a and b == n_b:
+                highlight = "outline:2px solid #1e40af;outline-offset:-1px;"
+            row_cells.append(
+                f"<td title='A={a}, B={b} | V={v:.1f} | move={action_label(pol)}' "
+                f"style='background:{bg};width:18px;height:18px;font-size:8px;"
+                f"text-align:center;color:#1e293b;font-weight:600;{highlight}'>"
+                f"{action_label(pol)}</td>"
+            )
+        rows.append("<tr>" + "".join(row_cells) + "</tr>")
+
+    # X-axis labels at the bottom (cars at A: 0…20)
+    bottom = "<tr><td></td>" + "".join(
+        f"<td style='font-size:8px;color:#94a3b8;text-align:center;'>{a}</td>"
+        for a in range(side)
+    ) + "</tr>"
+
+    table = (
+        "<table style='border-collapse:collapse;border-spacing:0;font-family:sans-serif;'>"
+        + "".join(rows) + bottom + "</table>"
+    )
+
+    default_title = "Jack" + chr(39) + "s Car Rental — Policy / Value"
+    heading = f"<h3 style='margin:0 0 6px;font-size:14px;'>{title or default_title}</h3>"
+    legend = (
+        "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>"
+        "Axes: X = cars at location A · Y = cars at location B. "
+        "Cell label = net cars moved overnight (positive = A→B). "
+        "Color = V(s)."
+        "</div>"
+    )
+    info = (
+        "<div style='display:flex;gap:8px;margin-bottom:8px;'>"
+        "<span style='border:1px solid #e2e8f0;border-radius:6px;"
+        "padding:3px 8px;background:#f8fafc;font-size:11px;'>"
+        f"Day {day}/100</span>"
+        "<span style='border:1px solid #1e40af;color:#1e40af;"
+        "border-radius:6px;padding:3px 8px;background:#eff6ff;font-size:11px;'>"
+        f"Current state: A={n_a}, B={n_b}</span>"
+        "</div>"
+    )
+    return f"<div style='padding:4px;'>{heading}{legend}{info}{table}</div>"
+
+
+# ── Random Walk visualization ────────────────────────────────────────────────
+
+
+def build_random_walk_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    """1D row of 7 states with V(s) and true value comparison."""
+    labels = env_state.get("labels", ["L", "A", "B", "C", "D", "E", "R"])
+    terminals = set(env_state.get("terminals", [0, 6]))
+    state = int(env_state.get("state", 3))
+    true_v = env_state.get("true_values", [s / 6.0 for s in range(7)])
+
+    cells: list[str] = []
+    vmin = min(values) if values else 0.0
+    vmax = max(values) if values else 1.0
+    for s, lbl in enumerate(labels):
+        v = values[s] if s < len(values) else 0.0
+        tv = true_v[s] if s < len(true_v) else 0.0
+        bg = value_color(v, vmin, vmax)
+        if s in terminals:
+            bg = "#f1f5f9"
+        ring = "outline:3px solid #1e40af;outline-offset:-2px;" if s == state else ""
+        cells.append(
+            f"<div style='border:1px solid #cbd5e1;border-radius:50%;width:60px;height:60px;"
+            f"display:flex;flex-direction:column;align-items:center;justify-content:center;"
+            f"background:{bg};{ring}'>"
+            f"<div style='font-size:13px;font-weight:700;color:#1e293b;'>{lbl}</div>"
+            f"<div style='font-size:9px;color:#475569;'>V={v:.2f}</div>"
+            f"<div style='font-size:8px;color:#94a3b8;'>V*={tv:.2f}</div>"
+            f"</div>"
+        )
+
+    row = (
+        "<div style='display:flex;gap:6px;align-items:center;justify-content:center;margin-bottom:10px;'>"
+        + "<div style='font-size:14px;color:#475569;'>← reward 0 ←</div>"
+        + "".join(c for c in cells)
+        + "<div style='font-size:14px;color:#16a34a;'>→ +1 →</div>"
+        + "</div>"
+    )
+
+    # MSE between learned and true values (non-terminal states only)
+    non_term = [s for s in range(len(values)) if s not in terminals]
+    if non_term and true_v:
+        mse = sum((values[s] - true_v[s]) ** 2 for s in non_term) / len(non_term)
+        rmse = mse ** 0.5
+    else:
+        rmse = 0.0
+
+    heading = f"<h3 style='margin:0 0 6px;font-size:14px;'>{title or 'Random Walk — Value Prediction'}</h3>"
+    desc = (
+        "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>"
+        "Five non-terminal states A–E and two terminals L (reward 0) and R (reward +1). "
+        "True values V*(s) = s/6. Lower RMSE = better prediction."
+        "</div>"
+    )
+    stats = (
+        f"<div style='font-size:11px;color:#475569;margin-top:8px;'>"
+        f"RMSE vs V*: <b style='color:#1e40af;'>{rmse:.4f}</b></div>"
+    )
+    return f"<div style='padding:4px;'>{heading}{desc}{row}{stats}</div>"
+
+
+# ── Student MDP visualization ────────────────────────────────────────────────
+
+
+def build_student_mdp_html(env_state: dict, policy: list[int], values: list[float], title: str = "") -> str:
+    """SVG directed graph: 4 nodes + labelled edges."""
+    labels = env_state.get("labels", ["Занятия", "Рутуб", "Учёба", "Сон"])
+    edges = env_state.get("edges", [])
+    state = int(env_state.get("state", 0))
+    terminal_states = set(env_state.get("terminal_states", [3]))
+
+    W, H = 500, 280
+    # Fixed layout matching the textbook figure
+    pos = {
+        0: (250, 70),   # Classes (top center)
+        1: (70, 200),   # Pub (bottom left)
+        2: (430, 130),  # Studying (right)
+        3: (430, 240),  # Sleep (bottom right)
+    }
+    r = 36
+
+    # Pre-compute action labels chosen by current policy for each non-terminal state
+    chosen_labels: dict[int, str] = {}
+    for s in (0, 1, 2):
+        a = policy[s] if s < len(policy) else 0
+        a = max(0, min(1, a))
+        for e in edges:
+            if e["from"] == s and e["action"] == a:
+                chosen_labels[s] = e["label"]
+                break
+
+    # Build SVG
+    parts: list[str] = []
+    parts.append(
+        f"<svg viewBox='0 0 {W} {H}' style='width:100%;max-height:280px;background:#f8fafc;"
+        f"border:1px solid #e2e8f0;border-radius:8px;display:block;'>"
+    )
+    parts.append(
+        "<defs>"
+        "<marker id='arr' viewBox='0 0 10 10' refX='9' refY='5' "
+        "markerWidth='6' markerHeight='6' orient='auto-start-reverse'>"
+        "<path d='M 0 0 L 10 5 L 0 10 z' fill='#475569'/></marker>"
+        "<marker id='arr-bold' viewBox='0 0 10 10' refX='9' refY='5' "
+        "markerWidth='6' markerHeight='6' orient='auto-start-reverse'>"
+        "<path d='M 0 0 L 10 5 L 0 10 z' fill='#1e40af'/></marker>"
+        "</defs>"
+    )
+
+    # Edges
+    for e in edges:
+        f_x, f_y = pos[e["from"]]
+        t_x, t_y = pos[e["to"]]
+        chosen = chosen_labels.get(e["from"]) == e["label"]
+        stroke = "#1e40af" if chosen else "#94a3b8"
+        width = "2.5" if chosen else "1.4"
+        marker = "url(#arr-bold)" if chosen else "url(#arr)"
+        opacity = "1.0" if chosen else "0.7"
+        if e["from"] == e["to"]:
+            # Self-loop
+            cx, cy = f_x, f_y - r - 16
+            parts.append(
+                f"<circle cx='{cx}' cy='{cy}' r='14' fill='none' "
+                f"stroke='{stroke}' stroke-width='{width}' opacity='{opacity}' "
+                f"marker-end='{marker}'/>"
+            )
+            parts.append(
+                f"<text x='{cx}' y='{cy - 18}' text-anchor='middle' font-size='10' "
+                f"fill='{stroke}'>{e['label']} (r={e['reward']:+g})</text>"
+            )
+        else:
+            dx, dy = t_x - f_x, t_y - f_y
+            d = math.hypot(dx, dy)
+            ux, uy = dx / d, dy / d
+            # Offset endpoints so arrows hit the circle boundary, not the centre
+            sx, sy = f_x + ux * r, f_y + uy * r
+            ex, ey = t_x - ux * r, t_y - uy * r
+            # Mid-point used for label position (slight perpendicular offset)
+            mx, my = (sx + ex) / 2, (sy + ey) / 2
+            px, py = -uy * 12, ux * 12
+            parts.append(
+                f"<line x1='{sx:.1f}' y1='{sy:.1f}' x2='{ex:.1f}' y2='{ey:.1f}' "
+                f"stroke='{stroke}' stroke-width='{width}' opacity='{opacity}' "
+                f"marker-end='{marker}'/>"
+            )
+            parts.append(
+                f"<text x='{mx + px:.1f}' y='{my + py:.1f}' text-anchor='middle' "
+                f"font-size='10' fill='{stroke}'>{e['label']} (r={e['reward']:+g})</text>"
+            )
+
+    # Nodes
+    vmin = min(values) if values else 0.0
+    vmax = max(values) if values else 0.0
+    for s, (cx, cy) in pos.items():
+        v = values[s] if s < len(values) else 0.0
+        fill = value_color(v, vmin, vmax)
+        is_current = (s == state)
+        stroke_color = "#1e40af" if is_current else "#475569"
+        stroke_width = "3" if is_current else "2"
+        ring = ""
+        if s in terminal_states:
+            ring = (
+                f"<circle cx='{cx}' cy='{cy}' r='{r + 5}' fill='none' "
+                f"stroke='#475569' stroke-width='1.5'/>"
+            )
+        parts.append(
+            f"{ring}<circle cx='{cx}' cy='{cy}' r='{r}' fill='{fill}' "
+            f"stroke='{stroke_color}' stroke-width='{stroke_width}'/>"
+        )
+        parts.append(
+            f"<text x='{cx}' y='{cy - 5}' text-anchor='middle' "
+            f"font-size='12' font-weight='700' fill='#1e293b'>{labels[s]}</text>"
+        )
+        parts.append(
+            f"<text x='{cx}' y='{cy + 10}' text-anchor='middle' "
+            f"font-size='10' fill='#475569'>V={v:.2f}</text>"
+        )
+    parts.append("</svg>")
+    svg = "".join(parts)
+
+    heading = f"<h3 style='margin:0 0 6px;font-size:14px;'>{title or 'Student MDP — Graph Policy'}</h3>"
+    desc = (
+        "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>"
+        "Textbook Example 3.7. Bold blue edges indicate the chosen action. "
+        "Optimal V*(Занятия) = 7.0 at γ = 0.9 (path: посещать → сдать)."
+        "</div>"
+    )
+    return f"<div style='padding:4px;'>{heading}{desc}{svg}</div>"
+
+
 # ── Environment visualization dispatcher ─────────────────────────────────────
 
 
@@ -977,6 +1519,12 @@ def build_env_html(env_state: dict, policy: list[int], values: list[float], titl
         return build_cartpole_html(env_state, policy, values, title)
     if env_type == "blackjack":
         return build_blackjack_html(env_state, policy, values, title)
+    if env_type == "car-rental":
+        return build_car_rental_html(env_state, policy, values, title)
+    if env_type == "random-walk":
+        return build_random_walk_html(env_state, policy, values, title)
+    if env_type == "student-mdp":
+        return build_student_mdp_html(env_state, policy, values, title)
     return build_grid_html(env_state, policy, values, title)
 
 
@@ -1152,6 +1700,9 @@ COMPAT_NOTES: dict[str, dict[str, dict]] = {
         "windy-gridworld-v1": {"level": "info", "msg": "Wind is part of the deterministic model. TD(0) lookahead accounts for wind correctly, but convergence may require more episodes."},
         "cartpole-v1": {"level": "error", "msg": "TD(0) uses model-based lookahead for action selection. CartPole has no analytical model — this run will fail."},
         "blackjack-v1": {"level": "error", "msg": "TD(0) needs model_step for greedy lookahead. Blackjack is stochastic — this run will fail."},
+        "random-walk-v1": {"level": "ok", "msg": "The canonical TD(0) example from Sutton & Barto §6.1.6 — five states, true V(s) = s/6. Compare to Monte Carlo on the same env."},
+        "student-mdp-v1": {"level": "ok", "msg": "Tiny graph MDP. TD(0) converges very fast — only 4 states. Optimal V*(Занятия) = 7."},
+        "car-rental-v1": {"level": "info", "msg": "TD(0) on 441 states with stochastic returns. Slow per-step propagation; prefer Value Iteration for a quick sanity check."},
     },
     "monte-carlo-v1": {
         "maze-v1": {"level": "info", "msg": "Long episodes in the maze increase return variance. MC will learn, but slower than TD. Consider more training steps."},
@@ -1160,6 +1711,9 @@ COMPAT_NOTES: dict[str, dict[str, dict]] = {
         "cliffwalking-v1": {"level": "info", "msg": "Cliff resets create short truncated episodes. MC still works but cliff avoidance takes longer than with TD."},
         "cartpole-v1": {"level": "info", "msg": "Monte Carlo on CartPole works but converges slowly. More steps needed than TD methods."},
         "blackjack-v1": {"level": "ok", "msg": "Monte Carlo is the classic algorithm for Blackjack (Sutton & Barto, Chapter 5). Short episodes and clear returns make it ideal."},
+        "random-walk-v1": {"level": "ok", "msg": "Classical MC vs TD(0) test bench. Compare convergence speed and variance with TD(0) on the same env."},
+        "student-mdp-v1": {"level": "info", "msg": "Tiny graph MDP. MC works but TD/DP converge faster on this 4-state problem."},
+        "car-rental-v1": {"level": "warning", "msg": "Long stochastic episodes (100 days) → high MC variance. Use DP for this canonical example, or many more training steps."},
     },
     "value-iteration-v1": {
         "windy-gridworld-v1": {"level": "ok", "msg": "VI uses model_step which includes wind. Finds the wind-optimal policy quickly and exactly."},
@@ -1167,22 +1721,34 @@ COMPAT_NOTES: dict[str, dict[str, dict]] = {
         "fourrooms-v1": {"level": "ok", "msg": "VI is unaffected by episode length — model-based updates propagate values globally each sweep."},
         "cartpole-v1": {"level": "error", "msg": "Value Iteration requires a deterministic transition model. CartPole has no analytical model — this run will fail."},
         "blackjack-v1": {"level": "error", "msg": "Value Iteration requires a deterministic model. Blackjack has stochastic card draws — this run will fail."},
+        "car-rental-v1": {"level": "ok", "msg": "Canonical Sutton & Barto Example 4.2 — uses Poisson means for the deterministic model. Converges to the textbook policy in ~10 sweeps."},
+        "random-walk-v1": {"level": "info", "msg": "Trivial for VI — 5 non-terminal states converge in a couple of sweeps."},
+        "student-mdp-v1": {"level": "ok", "msg": "Tiny 4-state graph MDP. VI converges in a handful of sweeps to V*(Занятия) = 7."},
     },
     "policy-iteration-v1": {
         "fourrooms-v1": {"level": "ok", "msg": "Policy Iteration is unaffected by episode length — evaluates policy analytically."},
         "cartpole-v1": {"level": "error", "msg": "Policy Iteration requires model_step. CartPole has no analytical model — this run will fail."},
         "blackjack-v1": {"level": "error", "msg": "Policy Iteration requires model_step. Blackjack is stochastic — this run will fail."},
+        "car-rental-v1": {"level": "ok", "msg": "The original setting for Policy Iteration (Sutton & Barto §4.4). Reaches a near-optimal moving policy in 4–5 iterations."},
+        "random-walk-v1": {"level": "info", "msg": "Five non-terminal states. PI is overkill here but works instantly."},
+        "student-mdp-v1": {"level": "ok", "msg": "Four-state MDP — PI stabilises in 1–2 improvement steps."},
     },
     "sarsa-v1": {
         "cliffwalking-v1": {"level": "info", "msg": "SARSA learns a safer upper path, avoiding the cliff (on-policy, conservative). Compare with Q-Learning!"},
         "fourrooms-v1": {"level": "info", "msg": "On-policy exploration through narrow doorways takes time. More steps or slightly lower ε helps."},
         "cartpole-v1": {"level": "info", "msg": "SARSA works on discretized CartPole. Increase max_steps to 200+ for meaningful pole-balancing behaviour."},
         "blackjack-v1": {"level": "info", "msg": "SARSA learns a slightly conservative strategy in Blackjack. On-policy updates account for exploration."},
+        "random-walk-v1": {"level": "info", "msg": "Random Walk has only one rewarding action — SARSA quickly learns 'go right' everywhere."},
+        "student-mdp-v1": {"level": "ok", "msg": "Tiny 4-state graph. SARSA finds π* = посещать → сдать within a few episodes."},
+        "car-rental-v1": {"level": "info", "msg": "Stochastic 441-state env. SARSA needs many episodes; DP methods are much faster here."},
     },
     "q-learning-v1": {
         "cliffwalking-v1": {"level": "info", "msg": "Q-Learning finds the optimal cliff-edge path (off-policy, bootstraps with max Q). Compare with SARSA!"},
         "blackjack-v1": {"level": "info", "msg": "Q-Learning works well for Blackjack. Converges to near-optimal strategy. Compare with Monte Carlo."},
         "cartpole-v1": {"level": "info", "msg": "Q-Learning on discretized CartPole converges faster than Monte Carlo. Increase max_steps to 200+."},
+        "random-walk-v1": {"level": "info", "msg": "Trivial — Q-Learning finds the optimal 'always right' policy almost instantly."},
+        "student-mdp-v1": {"level": "ok", "msg": "Tiny 4-state graph. Q-Learning converges in tens of episodes to V*(Занятия) = 7."},
+        "car-rental-v1": {"level": "info", "msg": "Off-policy on stochastic 441-state env. Use DP for an exact reference and Q-Learning for sample-based comparison."},
     },
     "dqn-v1": {
         "cartpole-v1": {"level": "ok", "msg": "DQN is the recommended algorithm for CartPole. Watch epsilon decay — exploration starts at 1.0 and decays per episode."},
@@ -1262,6 +1828,8 @@ class BaseAlgo:
         self.rng = random.Random(seed)
         self.state_count = env.state_count
         self.action_count = env.action_count
+        # Grid envs expose walls via env.spec.wall_states; graph / 1-D envs don't.
+        self._walls: set[int] = set(getattr(getattr(env, "spec", None), "wall_states", set()))
 
     def train_step(self) -> tuple[float, int]:
         raise NotImplementedError
@@ -1302,7 +1870,7 @@ class ValueIterationAlgo(BaseAlgo):
     def train_step(self) -> tuple[float, int]:
         nv = self.v.copy()
         for s in range(self.state_count):
-            if self.env.is_terminal(s) or s in self.env.spec.wall_states:
+            if self.env.is_terminal(s) or s in self._walls:
                 continue
             qs = [self._q(s, a) for a in range(self.action_count)]
             ba = argmax(qs)
@@ -1328,12 +1896,12 @@ class PolicyIterationAlgo(BaseAlgo):
     def train_step(self) -> tuple[float, int]:
         for _ in range(self.eval_sweeps):
             for s in range(self.state_count):
-                if self.env.is_terminal(s) or s in self.env.spec.wall_states:
+                if self.env.is_terminal(s) or s in self._walls:
                     continue
                 ns, r, term = self.env.model_step(s, self.p[s])
                 self.v[s] = r + (0.0 if term else self.gamma * self.v[ns])
         for s in range(self.state_count):
-            if self.env.is_terminal(s) or s in self.env.spec.wall_states:
+            if self.env.is_terminal(s) or s in self._walls:
                 continue
             qs = []
             for a in range(self.action_count):
@@ -1714,6 +2282,7 @@ ENV_CHOICES = [
     "gridworld-v1", "cliffwalking-v1", "frozenlake-v1",
     "maze-v1", "fourrooms-v1", "windy-gridworld-v1",
     "cartpole-v1", "blackjack-v1",
+    "car-rental-v1", "random-walk-v1", "student-mdp-v1",
 ]
 ALGO_CHOICES = [
     "value-iteration-v1", "policy-iteration-v1",

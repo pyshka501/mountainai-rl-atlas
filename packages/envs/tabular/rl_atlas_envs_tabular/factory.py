@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from .blackjack import BlackjackEnv
+from .car_rental import JacksCarRentalEnv
 from .cartpole import CartPoleTabularEnv
 from .environments import (
     CliffWalkingEnv,
@@ -10,6 +11,8 @@ from .environments import (
     MazeEnv,
     WindyGridWorldEnv,
 )
+from .random_walk import RandomWalkEnv
+from .student_mdp import StudentMDPEnv
 
 ENV_REGISTRY = {
     "gridworld-v1": GridWorldEnv,
@@ -20,6 +23,9 @@ ENV_REGISTRY = {
     "windy-gridworld-v1": WindyGridWorldEnv,
     "cartpole-v1": CartPoleTabularEnv,
     "blackjack-v1": BlackjackEnv,
+    "car-rental-v1": JacksCarRentalEnv,
+    "random-walk-v1": RandomWalkEnv,
+    "student-mdp-v1": StudentMDPEnv,
 }
 
 

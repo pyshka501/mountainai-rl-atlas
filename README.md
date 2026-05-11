@@ -21,7 +21,7 @@ RL Atlas is a RL research playground with:
 - A **modular Python backend** with pluggable environments and algorithm adapters
 - **Live training streams** via SSE, with step-by-step replay and learning curve visualization
 
-The goal is to make RL algorithms transparent and educational — every algorithm can be watched step-by-step, with math formulas, pseudocode, and visual value maps updating in real time. Now extended with CartPole physics simulation, Blackjack strategy visualization, and a DQN deep RL agent.
+The goal is to make RL algorithms transparent and educational — every algorithm can be watched step-by-step, with math formulas, pseudocode, and visual value maps updating in real time. Now extended with CartPole physics simulation, Blackjack strategy visualization, a DQN deep RL agent, and three canonical environments from "Reinforcement Learning: From Bandits to RLHF" (Pchelin, 2026): **Jack's Car Rental** (§4.8), **Random Walk** (§6.1.6) and **Student MDP** (§3.9).
 
 ![interface](uploads/2.png)
 
@@ -71,6 +71,14 @@ Each algorithm comes with:
 | `cartpole-v1` | 162 | **Balance a pole on a cart.** Continuous physics (Barto 1983) discretized into 3×3×6×3 bins. Live SVG visualization shows the pole angle in real time. Use SARSA, Q-Learning, or **DQN**. |
 | `blackjack-v1` | 360 | **Hit or stick to beat the dealer.** Sutton & Barto Example 5.1. Strategy table shows the learned hit/stick policy per (player sum, dealer card, usable ace). Classic environment for **Monte Carlo** and DQN. |
 
+### Textbook environments (new — from "Reinforcement Learning: From Bandits to RLHF")
+
+| ID | States | Description |
+|---|---|---|
+| `car-rental-v1` | 441 (21 × 21) | **Jack's Car Rental** — Sutton & Barto Example 4.2 / Книга, §4.8. Move up to 5 cars overnight between two locations; rentals/returns follow independent Poisson processes. Earn $10 per rental, pay $2 per car moved. Canonical **Policy Iteration** example — the 21×21 policy/value heatmap matches the textbook figure. |
+| `random-walk-v1` | 7 | **Random Walk** — Sutton & Barto Example 6.2 / Книга, §6.1.6. Five non-terminal states A–E with two terminals (reward +1 on the right). True values V\*(s) = s/6. The classic **TD(0) vs Monte Carlo** prediction benchmark; visualisation shows learned V alongside the analytical V\* and reports RMSE. |
+| `student-mdp-v1` | 4 | **Student MDP** — Книга, §3.9 / Example 3.7. Four states (Занятия / Рутуб / Учёба / Сон) with two actions per state. Optimal V\*(Занятия) = 7.0 at γ = 0.9. Rendered as a directed graph with the chosen action highlighted in bold — perfect for visualising the Bellman equation on a small finite MDP. |
+
 ---
 
 ## Features
@@ -92,6 +100,23 @@ Each algorithm comes with:
 - Color encodes the learned policy: **green = hit**, **red = stick**; intensity encodes |Q-value|
 - Updates live as the agent trains
 - Classic visualization from Sutton & Barto Chapter 5
+
+### Jack's Car Rental Heatmap (car-rental-v1)
+- **21 × 21 policy / value grid** — x-axis = cars at A, y-axis = cars at B
+- Each cell shows the net number of cars moved overnight (`+3` = move 3 cars A→B, `-2` = move 2 cars B→A)
+- Background colour encodes V(s); current state outlined in blue
+- Reproduces the canonical Sutton & Barto Figure 4.2
+
+### Random Walk Row (random-walk-v1)
+- Linear row of seven circular states (L, A, B, C, D, E, R) with the agent highlighted
+- Each circle reports the learned V(s) **and** the analytical V\*(s) = s/6 underneath
+- Live **RMSE between V and V\*** so you can compare TD(0) vs MC quantitatively
+
+### Student MDP Graph (student-mdp-v1)
+- **Directed SVG graph** with the four states (Занятия / Рутуб / Учёба / Сон) at fixed positions
+- Edges labelled with the action name and the immediate reward
+- The action chosen by the current policy is drawn **bold blue**; other actions stay grey
+- Cell colour encodes V(s); the absorbing Sleep state has a double border
 
 ### Training Replay
 - **Play / Pause / Reset** controls
@@ -131,7 +156,10 @@ Each algorithm comes with:
 │   ├── envs/tabular/     # Environment adapters
 │   │   ├── environments.py   # Grid worlds (GridWorld, CliffWalking, …)
 │   │   ├── cartpole.py       # CartPole with physics simulation
-│   │   └── blackjack.py      # Blackjack card game
+│   │   ├── blackjack.py      # Blackjack card game
+│   │   ├── car_rental.py     # Jack's Car Rental (Sutton & Barto Ex. 4.2)
+│   │   ├── random_walk.py    # 5-state Random Walk (Sutton & Barto Ex. 6.2)
+│   │   └── student_mdp.py    # 4-state graph MDP (Книга, §3.9)
 │   └── algos/tabular/    # Algorithm adapters
 │       ├── adapters.py       # VI, PI, TD(0), SARSA, Q-Learning, MC
 │       └── dqn.py            # DQN (numpy MLP + replay buffer)
