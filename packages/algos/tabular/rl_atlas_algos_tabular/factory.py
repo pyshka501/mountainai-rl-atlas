@@ -8,6 +8,7 @@ from .adapters import (
     TD0Adapter,
     ValueIterationAdapter,
 )
+from .dqn import DQNAdapter
 
 ALGO_REGISTRY = {
     "value-iteration-v1": ValueIterationAdapter,
@@ -16,6 +17,7 @@ ALGO_REGISTRY = {
     "sarsa-v1": SarsaAdapter,
     "q-learning-v1": QLearningAdapter,
     "monte-carlo-v1": MonteCarloAdapter,
+    "dqn-v1": DQNAdapter,
 }
 
 

@@ -7,10 +7,12 @@ import uuid
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from rl_atlas_algos_tabular import ALGO_REGISTRY
 from rl_atlas_core.catalog import ALGORITHM_CATALOG, ENVIRONMENT_CATALOG
 from rl_atlas_core.schemas import RunConfig
 from rl_atlas_envs_tabular import ENV_REGISTRY
+from rl_atlas_envs_tabular.cartpole import CartPoleTabularEnv
 
 from .artifacts import ArtifactManager
 from .config import get_settings
@@ -109,6 +111,74 @@ def get_run_artifacts(run_id: str) -> dict:
         ),
         "snapshot_paths": snapshots,
         "artifacts": store.list_artifacts(run_id),
+    }
+
+
+class EpisodeRequest(BaseModel):
+    initial_theta: float = 0.0  # radians — initial pole angle
+    initial_x: float = 0.0     # initial cart position
+    max_steps: int = 300
+
+
+@app.post("/runs/{run_id}/episode")
+def run_episode(run_id: str, req: EpisodeRequest) -> dict:
+    """Run a single greedy episode from given initial conditions using the run's final policy."""
+    row = store.get_run(run_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    if row["env_id"] != "cartpole-v1":
+        raise HTTPException(status_code=400, detail="Episode replay only available for cartpole-v1")
+    if row["status"] != "completed":
+        raise HTTPException(status_code=400, detail="Run must be completed before replaying")
+
+    snapshots_dir = artifacts.run_dir(run_id) / "snapshots"
+    snap_files = sorted(snapshots_dir.glob("step_*.json"))
+    if not snap_files:
+        raise HTTPException(status_code=404, detail="No snapshots found for this run")
+
+    with snap_files[-1].open(encoding="utf-8") as fh:
+        final_snap = json.load(fh)
+    policy: list[int] = final_snap["policy"]
+
+    env = CartPoleTabularEnv(seed=0)
+    env.reset_to(x=req.initial_x, theta=req.initial_theta)
+
+    frames = [{
+        "step": 0,
+        "cart_position": round(env._x, 4),
+        "cart_velocity": round(env._x_dot, 4),
+        "pole_angle": round(env._theta, 4),
+        "pole_angular_velocity": round(env._theta_dot, 4),
+        "action": -1,
+        "reward": 0.0,
+        "done": False,
+    }]
+    state = env._encode_state(env._x, env._x_dot, env._theta, env._theta_dot)
+    total_reward = 0.0
+
+    for _ in range(req.max_steps):
+        action = policy[state] if state < len(policy) else 0
+        state, reward, done, _, _ = env.step(action)
+        frames.append({
+            "step": env._step_count,
+            "cart_position": round(env._x, 4),
+            "cart_velocity": round(env._x_dot, 4),
+            "pole_angle": round(env._theta, 4),
+            "pole_angular_velocity": round(env._theta_dot, 4),
+            "action": action,
+            "reward": reward,
+            "done": done,
+        })
+        total_reward += reward
+        if done:
+            break
+
+    return {
+        "frames": frames,
+        "total_reward": total_reward,
+        "survived_steps": len(frames) - 1,
+        "x_threshold": env._X_THRESHOLD,
+        "theta_threshold": env._THETA_THRESHOLD,
     }
 
 

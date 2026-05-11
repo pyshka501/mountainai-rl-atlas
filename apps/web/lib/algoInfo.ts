@@ -130,6 +130,33 @@ export const ALGO_INFO: Record<string, AlgoInfo> = {
       'Does not bootstrap from estimated values.',
     hyperparams: 'γ, ε',
   },
+
+  'dqn-v1': {
+    formula:
+      'Q(S,A) ← Q(S,A) + α[R + γ max<sub>a</sub> Q<sub>target</sub>(S\',a) − Q(S,A)] <br/>' +
+      'θ<sup>−</sup> ← θ &nbsp; (every C steps)',
+    pseudocode: [
+      'Initialize online network θ, target network θ⁻ = θ',
+      'Initialize replay buffer D',
+      'for each episode:',
+      '  S ← start',
+      '  for each step:',
+      '    A ← ε-greedy(Q(S,·; θ))',
+      '    S\', R, done ← env.step(A)',
+      '    D.push(S, A, R, S\', done)',
+      '    if |D| ≥ batch_size:',
+      '      sample mini-batch from D',
+      '      y = R + γ · max_a Q(S\',a; θ⁻)  [if not done]',
+      '      update θ to minimize (Q(S,A;θ) − y)²',
+      '    every C steps: θ⁻ ← θ',
+      '  ε ← max(ε_min, ε · decay)',
+    ].join('\n'),
+    character:
+      'Deep Q-Network. Replaces the Q-table with a 2-layer MLP trained on random mini-batches ' +
+      'from an experience replay buffer. The target network stabilises training. ' +
+      'Works on any tabular env via one-hot encoding — ideal for CartPole and Blackjack.',
+    hyperparams: 'lr, γ, ε, ε_decay, hidden_size, batch_size, target_update_freq',
+  },
 };
 
 // Environment-specific compatibility notes per algorithm
@@ -149,6 +176,16 @@ export const COMPAT_NOTES: Record<string, Record<string, CompatNote>> = {
       level: 'info',
       message:
         'Wind is part of the deterministic model. TD(0) lookahead accounts for wind correctly, but convergence may require more steps.',
+    },
+    'cartpole-v1': {
+      level: 'error',
+      message:
+        'TD(0) uses model-based lookahead for action selection. CartPole has no analytical model — this run will fail.',
+    },
+    'blackjack-v1': {
+      level: 'error',
+      message:
+        'TD(0) needs model_step for greedy lookahead. Blackjack is stochastic — this run will fail.',
     },
   },
   'monte-carlo-v1': {
@@ -172,6 +209,16 @@ export const COMPAT_NOTES: Record<string, Record<string, CompatNote>> = {
       message:
         'Cliff resets create short but sparse reward episodes. MC works, but cliff avoidance takes longer to learn than with TD.',
     },
+    'cartpole-v1': {
+      level: 'info',
+      message:
+        'Monte Carlo on CartPole works but converges slowly — episodes are short on early random policies. More steps needed than TD methods.',
+    },
+    'blackjack-v1': {
+      level: 'ok',
+      message:
+        'Monte Carlo is the classic algorithm for Blackjack (Sutton & Barto, Chapter 5). Short episodes and clear returns make it ideal here.',
+    },
   },
   'value-iteration-v1': {
     'windy-gridworld-v1': {
@@ -187,11 +234,31 @@ export const COMPAT_NOTES: Record<string, Record<string, CompatNote>> = {
       level: 'ok',
       message: 'VI handles FourRooms well — model-based updates are not affected by episode length.',
     },
+    'cartpole-v1': {
+      level: 'error',
+      message:
+        'Value Iteration requires a deterministic transition model. CartPole uses physics simulation with no analytical model — this run will fail.',
+    },
+    'blackjack-v1': {
+      level: 'error',
+      message:
+        'Value Iteration requires a deterministic model. Blackjack has stochastic card draws — this run will fail.',
+    },
   },
   'policy-iteration-v1': {
     'fourrooms-v1': {
       level: 'ok',
       message: 'Policy Iteration is unaffected by episode length — evaluates policy analytically.',
+    },
+    'cartpole-v1': {
+      level: 'error',
+      message:
+        'Policy Iteration requires model_step. CartPole has no analytical model — this run will fail.',
+    },
+    'blackjack-v1': {
+      level: 'error',
+      message:
+        'Policy Iteration requires model_step. Blackjack is stochastic — this run will fail.',
     },
   },
   'sarsa-v1': {
@@ -204,12 +271,49 @@ export const COMPAT_NOTES: Record<string, Record<string, CompatNote>> = {
       level: 'info',
       message: 'On-policy exploration through doorways takes time. More steps or lower ε helps.',
     },
+    'cartpole-v1': {
+      level: 'info',
+      message:
+        'SARSA works on discretized CartPole. Increase max_episode_steps to 500 and max_steps to 300+ for meaningful pole-balancing behaviour.',
+    },
+    'blackjack-v1': {
+      level: 'info',
+      message:
+        'SARSA learns a slightly conservative strategy in Blackjack. On-policy updates account for exploration, so the policy may differ slightly from the optimal.',
+    },
   },
   'q-learning-v1': {
     'cliffwalking-v1': {
       level: 'info',
       message:
         'Q-Learning learns the optimal (cliff-edge) path because it bootstraps from max Q regardless of exploration. Compare with SARSA!',
+    },
+    'blackjack-v1': {
+      level: 'info',
+      message:
+        'Q-Learning works well for Blackjack. Off-policy learning converges to the near-optimal strategy. Compare with Monte Carlo — the classic choice for this task.',
+    },
+    'cartpole-v1': {
+      level: 'info',
+      message:
+        'Q-Learning on discretized CartPole converges faster than Monte Carlo. Increase max_episode_steps to 300+ for longer balancing episodes.',
+    },
+  },
+  'dqn-v1': {
+    'cartpole-v1': {
+      level: 'ok',
+      message:
+        'DQN is the recommended algorithm for CartPole. Set max_episode_steps ≥ 500 and max_steps ≥ 200 for best results. Watch epsilon decay in the metrics.',
+    },
+    'blackjack-v1': {
+      level: 'ok',
+      message:
+        'DQN on Blackjack learns a near-optimal hit/stick policy via neural value function approximation. Compare the strategy table with Monte Carlo.',
+    },
+    'gridworld-v1': {
+      level: 'info',
+      message:
+        'DQN on a 25-state grid uses one-hot encoding as input. It works correctly but offers no advantage over Q-Learning here — great for understanding how neural networks approximate tabular Q-values.',
     },
   },
 };

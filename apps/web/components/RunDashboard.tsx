@@ -3,6 +3,9 @@
 import { useMemo, useRef, useState } from 'react';
 
 import { CatalogResponse, Snapshot, TrainingEvent } from '../lib/types';
+import { BlackjackStrategyViz } from './BlackjackStrategyViz';
+import { CartPolePlayground } from './CartPolePlayground';
+import { CartPoleViz } from './CartPoleViz';
 import { GridHeatmap } from './GridHeatmap';
 import { LearningCurves } from './LearningCurves';
 import { RunConfigPanel } from './RunConfigPanel';
@@ -32,12 +35,23 @@ function buildPayload(
   };
 }
 
+function envType(snapshot: Snapshot | null): string {
+  return (snapshot?.env as { env_type?: string } | undefined)?.env_type ?? 'grid';
+}
+
+function EnvViz({ snapshot, label }: { snapshot: Snapshot | null; label?: string }) {
+  const type = envType(snapshot);
+  if (type === 'cartpole') return <CartPoleViz snapshot={snapshot} label={label} />;
+  if (type === 'blackjack') return <BlackjackStrategyViz snapshot={snapshot} label={label} />;
+  return <GridHeatmap snapshot={snapshot} label={label} />;
+}
+
 export function RunDashboard({ catalog }: Props) {
   // ── Primary run config ───────────────────────────────────────────────────
   const [envId, setEnvId] = useState(catalog.environments[0]?.id ?? 'gridworld-v1');
   const [algoId, setAlgoId] = useState(catalog.algorithms[0]?.id ?? 'q-learning-v1');
   const [seed, setSeed] = useState(42);
-  const [maxSteps, setMaxSteps] = useState(40);
+  const [maxSteps, setMaxSteps] = useState(200);
   const [evalInterval, setEvalInterval] = useState(10);
   const [maxEpisodeSteps, setMaxEpisodeSteps] = useState(60);
 
@@ -288,14 +302,14 @@ export function RunDashboard({ catalog }: Props) {
 
         {/* Main content */}
         <div className="space-y-5">
-          {/* Grids — side by side in compare mode */}
+          {/* Visualization — adapts to env type (grid / cartpole / blackjack) */}
           {compareMode ? (
             <div className="grid gap-4 lg:grid-cols-2">
-              <GridHeatmap snapshot={snapshot} label={`Canvas — ${primaryAlgoName}`} />
-              <GridHeatmap snapshot={compareSnapshot} label={`Canvas — ${compareAlgoName}`} />
+              <EnvViz snapshot={snapshot} label={`${primaryAlgoName}`} />
+              <EnvViz snapshot={compareSnapshot} label={`${compareAlgoName}`} />
             </div>
           ) : (
-            <GridHeatmap snapshot={snapshot} />
+            <EnvViz snapshot={snapshot} />
           )}
 
           {/* Learning curves (overlay both series) */}
@@ -308,7 +322,14 @@ export function RunDashboard({ catalog }: Props) {
             compareLabel={compareAlgoName}
           />
 
-          <TrajectoryReplay snapshot={snapshot} />
+          {envType(snapshot) === 'grid' || envType(snapshot) === 'cartpole' || !snapshot ? (
+            <TrajectoryReplay snapshot={snapshot} />
+          ) : null}
+
+          {/* CartPole interactive playground — shown after training completes */}
+          {envType(snapshot) === 'cartpole' && status === 'completed' && runId && (
+            <CartPolePlayground runId={runId} />
+          )}
         </div>
       </div>
     </main>

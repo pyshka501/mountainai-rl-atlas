@@ -1,6 +1,6 @@
 'use client';
 
-import { Snapshot } from '../lib/types';
+import { GridEnvState, Snapshot } from '../lib/types';
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -22,7 +22,7 @@ function valueColor(value: number, vmin: number, vmax: number): string {
 
 function computeOptimalPath(
   policy: number[],
-  env: Snapshot['env'],
+  env: GridEnvState,
   maxLen = 300
 ): number[] {
   const { width, height, start_state, goal_states, hole_states, cliff_states, wall_states } = env;
@@ -70,8 +70,9 @@ export function GridHeatmap({ snapshot, label }: Props) {
     );
   }
 
-  const { width, height, start_state, goal_states, hole_states, cliff_states, agent_state } = snapshot.env;
-  const wall_states = snapshot.env.wall_states ?? [];
+  const gridEnv = snapshot.env as GridEnvState;
+  const { width, height, start_state, goal_states, hole_states, cliff_states, agent_state } = gridEnv;
+  const wall_states = gridEnv.wall_states ?? [];
   const wallSet = new Set(wall_states);
   const goalSet = new Set(goal_states);
   const holeSet = new Set(hole_states);
@@ -81,7 +82,7 @@ export function GridHeatmap({ snapshot, label }: Props) {
   const minValue = nonWallValues.length ? Math.min(...nonWallValues) : 0;
   const maxValue = nonWallValues.length ? Math.max(...nonWallValues) : 0;
 
-  const optPath = computeOptimalPath(snapshot.policy, snapshot.env);
+  const optPath = computeOptimalPath(snapshot.policy, gridEnv);
   const optPathSet = new Set(optPath);
   const optPathIdx = new Map(optPath.map((s, i) => [s, i]));
   const reachesGoal = optPath.length > 0 && goalSet.has(optPath[optPath.length - 1]);
